@@ -7,9 +7,10 @@ on:
       - "docs/**"
       - "**/*.md"
       - "LICENSE"
-      # The service has its own workflow.
+      # The service and the client have their own workflows.
       - "service/**"
       - ".github/workflows/service-ci.yml"
+      - "client/**"
   pull_request:
     paths-ignore:
       - "docs/**"
@@ -17,6 +18,7 @@ on:
       - "LICENSE"
       - "service/**"
       - ".github/workflows/service-ci.yml"
+      - "client/**"
 
 permissions:
   contents: read
