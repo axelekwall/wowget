@@ -94,9 +94,7 @@ describe("POST /v1/resolve", () => {
     await post(app, { items: [{ source: "github:Questie/Questie", flavor: "forever" }] });
     expect(fake.requests).toHaveLength(3);
     now += 6 * 60 * 1000;
-    const again = await post(app, {
-      items: [{ source: "github:Questie/Questie", flavor: "forever" }],
-    });
+    const again = await post(app, { items: [{ source: "github:Questie/Questie", flavor: "forever" }] });
     expect(((await again.json()) as { results: { ok: boolean }[] }).results[0]!.ok).toBe(true);
     const revalidated = fake.requests.filter((r) => r.url === API);
     expect(revalidated).toHaveLength(2);
@@ -113,9 +111,7 @@ describe("POST /v1/resolve", () => {
         { source: "github:Questie/Questie", flavor: "forever", pin: "../../../../users/x" },
       ],
     });
-    const { results } = (await res.json()) as {
-      results: { ok: boolean; error?: { code: string; message: string } }[];
-    };
+    const { results } = (await res.json()) as { results: { ok: boolean; error?: { code: string; message: string } }[] };
     expect(results.map((r) => r.error?.code)).toEqual(["upstream", "source", "bad_request", "bad_request"]);
     expect(fake.requests.some((r) => r.url.includes("users"))).toBe(false);
     expect(results[1]!.error!.message).toContain("Nobody/Nothing was not found");
@@ -152,9 +148,7 @@ describe("POST /v1/resolve", () => {
 
   test("answers 429 with Retry-After when the rate limit is reached", async () => {
     const keys: string[] = [];
-    const limiter = {
-      limit: async ({ key }: { key: string }) => (keys.push(key), { success: false }),
-    };
+    const limiter = { limit: async ({ key }: { key: string }) => (keys.push(key), { success: false }) };
     const res = await createApp({ fetch: fakeFetch({}).fetch }).request(
       "/v1/resolve",
       { method: "POST", body: '{"items":[]}', headers: { "cf-connecting-ip": "203.0.113.9" } },
@@ -174,10 +168,7 @@ describe("GET /v1/search", () => {
   test("searches the registry and validates its parameters", async () => {
     const res = await get("?q=questie&flavors=classic&limit=5");
     expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      rows: { name: string; origin: string }[];
-      warnings: string[];
-    };
+    const body = (await res.json()) as { rows: { name: string; origin: string }[]; warnings: string[] };
     expect(body.rows[0]).toMatchObject({ name: "Questie", origin: "registry" });
     expect(body.warnings).toEqual([]);
 
@@ -243,8 +234,6 @@ describe("GET /v1/registry and /v1/version", () => {
   test("unknown paths are not_found", async () => {
     const res = await app.request("/v2/nothing", {}, env);
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({
-      error: { code: "not_found", message: "No such endpoint." },
-    });
+    expect(await res.json()).toEqual({ error: { code: "not_found", message: "No such endpoint." } });
   });
 });

@@ -31,7 +31,8 @@ cd service, then (Vite+; `pnpm exec vp` without the global `vp`):
 vp install               service dependencies; run it first in every new checkout or worktree
 vp run check             format check, lint and type check over the service, tests and scripts
 vp run test              Vitest in the Workers runtime, with local D1
-vp run build             build the Worker into dist/ for wrangler deploy
+vp run build             build the Worker into dist/
+vp run deploy            build, then wrangler deploy the build (needs Cloudflare credentials)
 vp run dev               the Worker in workerd through the Cloudflare Vite plugin
 vp check --fix           format and apply lint fixes
 vp run migrate:local     apply migrations/ to the local D1 database

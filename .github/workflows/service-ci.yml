@@ -37,6 +37,8 @@ jobs:
           working-directory: service
           node-version: "26"
           cache: true
+          run-install: |
+            args: ["--frozen-lockfile"]
       - run: vp run check
       - run: vp run test
       - run: vp run build

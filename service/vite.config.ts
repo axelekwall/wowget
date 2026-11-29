@@ -27,6 +27,8 @@ export default defineConfig({
       test: { command: "vp test run", dependsOn: ["registry"], cache: false },
       build: { command: "vp build", dependsOn: ["registry"], cache: false },
       dev: { command: "vp dev", dependsOn: ["registry"], cache: false },
+      // wrangler deploy uploads whatever dist/ holds, so it always follows a fresh build.
+      deploy: { command: "wrangler deploy", dependsOn: ["build"], cache: false },
       "migrate:local": { command: "wrangler d1 migrations apply DB --local", cache: false },
       "catalogue:import": { command: "node scripts/import-catalogue.ts", cache: false },
     },

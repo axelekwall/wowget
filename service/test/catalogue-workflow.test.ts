@@ -22,8 +22,6 @@ test("the import Workflow applies what its stage step staged", async () => {
   await instance.waitForStatus("complete");
 
   expect(await instance.getOutput()).toEqual(staged);
-  const row = await env.DB.prepare("SELECT name FROM catalogue WHERE id = 31").first<{
-    name: string;
-  }>();
+  const row = await env.DB.prepare("SELECT name FROM catalogue WHERE id = 31").first<{ name: string }>();
   expect(row?.name).toBe("Staged Addon");
 });

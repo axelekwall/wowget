@@ -33,12 +33,7 @@ const REGISTRY = {
       flavors: ["forever", "classic"],
       folders: ["Foo", "Foo_Options"],
     },
-    {
-      name: "Questie",
-      source: "github:Questie/Questie",
-      flavors: ["classic"],
-      folders: ["Questie"],
-    },
+    { name: "Questie", source: "github:Questie/Questie", flavors: ["classic"], folders: ["Questie"] },
     {
       name: "Foo Gone",
       source: "wowi:99",
@@ -77,13 +72,7 @@ const FILELIST = [
 ];
 
 function row(partial: Partial<SearchRow> & Pick<SearchRow, "name" | "origin">): SearchRow {
-  return {
-    source: `wowi:${partial.name.length}`,
-    flavors: {},
-    aliases: [],
-    folders: [],
-    ...partial,
-  };
+  return { source: `wowi:${partial.name.length}`, flavors: {}, aliases: [], folders: [], ...partial };
 }
 
 // Tests share one database; each starts from an empty catalogue.
@@ -107,12 +96,7 @@ async function importCatalogue(filelist: unknown[]) {
 
 describe("matching and ranking", () => {
   test("match tiers: exact, prefix, substring, every word", () => {
-    const r = row({
-      name: "Deadly Boss Mods",
-      origin: "wowi",
-      aliases: ["DBM"],
-      folders: ["DBM-Core"],
-    });
+    const r = row({ name: "Deadly Boss Mods", origin: "wowi", aliases: ["DBM"], folders: ["DBM-Core"] });
     expect(matchTier(r, "dbm")).toBe(1);
     expect(matchTier(r, "deadly")).toBe(2);
     expect(matchTier(r, "boss")).toBe(3);
@@ -126,12 +110,7 @@ describe("matching and ranking", () => {
       row({ name: "Foo", origin: "registry", source: "wowi:42", folders: ["Foo", "Foo_Options"] }),
       row({ name: "Foo", origin: "wowi", source: "wowi:42" }),
       row({ name: "Foo copy", origin: "wowi", source: "wowi:99", folders: ["foo_options", "FOO"] }),
-      row({
-        name: "Questie",
-        origin: "registry",
-        source: "github:Questie/Questie",
-        folders: ["Questie"],
-      }),
+      row({ name: "Questie", origin: "registry", source: "github:Questie/Questie", folders: ["Questie"] }),
       row({ name: "Questie", origin: "github", source: "github:questie/questie" }),
       row({ name: "Other", origin: "wowi", source: "wowi:5", folders: ["Other"] }),
     ];
@@ -146,27 +125,9 @@ describe("matching and ranking", () => {
     const rows = [
       row({ name: "Map Pins", origin: "wowi", downloadsMonthly: 10, flavors: { mainline: "yes" } }),
       row({ name: "Mapster", origin: "wowi", downloadsMonthly: 500, flavors: { classic: "yes" } }),
-      row({
-        name: "Map",
-        origin: "github",
-        source: "github:a/map",
-        stars: 9,
-        flavors: { classic: "unknown" },
-      }),
-      row({
-        name: "MapKit",
-        origin: "registry",
-        source: "github:a/mapkit",
-        order: 1,
-        flavors: { classic: "yes" },
-      }),
-      row({
-        name: "MapAll",
-        origin: "registry",
-        source: "github:a/mapall",
-        order: 0,
-        flavors: { classic: "yes" },
-      }),
+      row({ name: "Map", origin: "github", source: "github:a/map", stars: 9, flavors: { classic: "unknown" } }),
+      row({ name: "MapKit", origin: "registry", source: "github:a/mapkit", order: 1, flavors: { classic: "yes" } }),
+      row({ name: "MapAll", origin: "registry", source: "github:a/mapall", order: 0, flavors: { classic: "yes" } }),
     ];
     expect(rankRows(rows, "map", { limit: 10 }).map((r) => r.name)).toEqual([
       "Map",
@@ -196,10 +157,7 @@ describe("WoWInterface catalogue", () => {
       "wrath",
     ]);
     expect(flavorsForVersions(["16.0.1"])).toEqual(["mainline"]);
-    expect(catalogRow(projectCatalog(FILELIST)[1]!).flavors).toEqual({
-      forever: "unknown",
-      mainline: "yes",
-    });
+    expect(catalogRow(projectCatalog(FILELIST)[1]!).flavors).toEqual({ forever: "unknown", mainline: "yes" });
   });
 
   test("keeps entries with a numeric id and a name", () => {
@@ -224,12 +182,7 @@ describe("WoWInterface catalogue", () => {
 
 describe("catalogue import", () => {
   const names = async () =>
-    (
-      await env.DB.prepare("SELECT id, name FROM catalogue ORDER BY id").all<{
-        id: number;
-        name: string;
-      }>()
-    ).results;
+    (await env.DB.prepare("SELECT id, name FROM catalogue ORDER BY id").all<{ id: number; name: string }>()).results;
 
   test("the first import loads every entry and a later one writes only the changes", async () => {
     expect(await importCatalogue(FILELIST)).toMatchObject({ entries: 3, changed: 3, removed: 0 });
@@ -344,12 +297,7 @@ describe("search over the registry and the catalogue", () => {
     // A WoWInterface copy of the disabled registry entry.
     await importCatalogue([
       ...FILELIST,
-      {
-        UID: "99",
-        UIName: "Foo Gone",
-        UICompatibility: [{ version: "1.15.7", name: "Classic" }],
-        UIDir: ["FooGone"],
-      },
+      { UID: "99", UIName: "Foo Gone", UICompatibility: [{ version: "1.15.7", name: "Classic" }], UIDir: ["FooGone"] },
     ]);
     const all = await search(deps(), { query: "foo", github: false, limit: 20 });
     expect(all.warnings).toEqual([]);
@@ -363,12 +311,7 @@ describe("search over the registry and the catalogue", () => {
       folders: ["FooBars"],
     });
 
-    const classic = await search(deps(), {
-      query: "foo",
-      flavors: ["classic"],
-      github: false,
-      limit: 20,
-    });
+    const classic = await search(deps(), { query: "foo", flavors: ["classic"], github: false, limit: 20 });
     expect(classic.rows.map((r) => r.name)).toEqual(["Foo"]);
     expect(Object.keys(classic.rows[0]!.flavors)).toEqual(["classic", "forever"]);
 
@@ -423,20 +366,10 @@ describe("search over the registry and the catalogue", () => {
     };
     await importCatalogue([...retail, classic]);
 
-    const filtered = await search(deps(), {
-      query: "qwerty",
-      flavors: ["classic"],
-      github: false,
-      limit: 5,
-    });
+    const filtered = await search(deps(), { query: "qwerty", flavors: ["classic"], github: false, limit: 5 });
     expect(filtered.rows.map((r) => r.source)).toEqual(["wowi:8"]);
     // Catalogue rows are unknown for Forever, so a Forever filter keeps the popular rows.
-    const forever = await search(deps(), {
-      query: "qwerty",
-      flavors: ["forever"],
-      github: false,
-      limit: 2,
-    });
+    const forever = await search(deps(), { query: "qwerty", flavors: ["forever"], github: false, limit: 2 });
     expect(forever.rows.map((r) => r.source)).toEqual(["wowi:3599", "wowi:3598"]);
   });
 
@@ -475,12 +408,7 @@ describe("search over the registry and the catalogue", () => {
     });
     const first = await search(deps(fake.fetch), { query: "Bags", github: true, limit: 20 });
     expect(first.rows).toEqual([
-      expect.objectContaining({
-        name: "Bags",
-        source: "github:a/Bags",
-        origin: "github",
-        stars: 12,
-      }),
+      expect.objectContaining({ name: "Bags", source: "github:a/Bags", origin: "github", stars: 12 }),
     ]);
     await search(deps(fake.fetch), { query: "bags", github: true, limit: 20 });
     expect(fake.requests).toHaveLength(1);
@@ -495,12 +423,7 @@ describe("search over the registry and the catalogue", () => {
       [url]: () => json({ items: [{ full_name: "a/Bags", name: "Bags", stargazers_count: 12 }] }),
     });
     const rows = await searchGithub(new CachedHttp({ fetch: fake.fetch, maxAgeMs: 0 }), "bags");
-    expect(rows[0]).toMatchObject({
-      name: "Bags",
-      source: "github:a/Bags",
-      origin: "github",
-      stars: 12,
-    });
+    expect(rows[0]).toMatchObject({ name: "Bags", source: "github:a/Bags", origin: "github", stars: 12 });
     expect(rows[0]!.flavors.classic).toBe("unknown");
   });
 
