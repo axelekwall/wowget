@@ -250,8 +250,12 @@ export function githubSource(spec: { raw: string; owner: string; repo: string })
         try {
           const resolved = await resolveRelease(ctx, release);
           if (!firstError) return resolved;
-          const skipped = checked === 1 ? `the newer release ${firstTag}` : `${checked} newer releases, the newest ${firstTag}`;
-          return { ...resolved, note: `using ${release.tag_name} because ${skipped} could not be used: ${firstError.message}` };
+          const skipped =
+            checked === 1 ? `the newer release ${firstTag}` : `${checked} newer releases, the newest ${firstTag}`;
+          return {
+            ...resolved,
+            note: `using ${release.tag_name} because ${skipped} could not be used: ${firstError.message}`,
+          };
         } catch (err) {
           if (err instanceof WowgetError && (err.code === "flavor" || err.code === "source")) {
             if (!firstError) {
@@ -270,7 +274,10 @@ export function githubSource(spec: { raw: string; owner: string; repo: string })
     if (firstError) throw firstError;
     const limit = page > MAX_PAGES ? ` among its newest ${PER_PAGE * MAX_PAGES} (only those are checked)` : "";
     const hint = ctx.prerelease ? "" : " (allow pre-releases to include them)";
-    throw new WowgetError("source", `${repo} has no published ${ctx.prerelease ? "" : "stable "}releases${limit}${hint}.`);
+    throw new WowgetError(
+      "source",
+      `${repo} has no published ${ctx.prerelease ? "" : "stable "}releases${limit}${hint}.`,
+    );
   }
 
   /** Looks in the newest releases first, then asks for the tag directly, since it may be older. */
@@ -281,7 +288,12 @@ export function githubSource(spec: { raw: string; owner: string; repo: string })
     try {
       // Tags may contain "/" ("bundle/v1.0"), which the endpoint expects literally.
       const tag = pin.split("/").map(encodeURIComponent).join("/");
-      release = await getJson<GithubRelease>(ctx, `${API}/repos/${repo}/releases/tags/${tag}`, API_HEADERS, projectRelease);
+      release = await getJson<GithubRelease>(
+        ctx,
+        `${API}/repos/${repo}/releases/tags/${tag}`,
+        API_HEADERS,
+        projectRelease,
+      );
     } catch (err) {
       if (err instanceof HttpStatusError && err.status === 404) {
         throw new WowgetError("source", `${repo}: no release tagged "${pin}".`, { cause: err });

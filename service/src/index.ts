@@ -66,9 +66,11 @@ export function createApp(options: AppOptions = {}) {
     limited((env) => env.RESOLVE_LIMITER),
     async (c) => {
       const length = Number(c.req.header("content-length") ?? 0);
-      if (length > MAX_BODY_BYTES) return apiError(c, 413, "too_large", `The request body is larger than ${MAX_BODY_BYTES} bytes.`);
+      if (length > MAX_BODY_BYTES)
+        return apiError(c, 413, "too_large", `The request body is larger than ${MAX_BODY_BYTES} bytes.`);
       const text = await c.req.text();
-      if (text.length > MAX_BODY_BYTES) return apiError(c, 413, "too_large", `The request body is larger than ${MAX_BODY_BYTES} bytes.`);
+      if (text.length > MAX_BODY_BYTES)
+        return apiError(c, 413, "too_large", `The request body is larger than ${MAX_BODY_BYTES} bytes.`);
       let body: unknown;
       try {
         body = JSON.parse(text);
@@ -98,7 +100,8 @@ export function createApp(options: AppOptions = {}) {
     async (c) => {
       const query = (c.req.query("q") ?? "").trim();
       if (!/[\p{L}\p{N}]/u.test(query)) return apiError(c, 400, "bad_request", "q needs at least one letter or digit.");
-      if (query.length > MAX_QUERY_LENGTH) return apiError(c, 400, "bad_request", `q is longer than ${MAX_QUERY_LENGTH} characters.`);
+      if (query.length > MAX_QUERY_LENGTH)
+        return apiError(c, 400, "bad_request", `q is longer than ${MAX_QUERY_LENGTH} characters.`);
       if (new Set(queryWords(query)).size > MAX_QUERY_WORDS) {
         return apiError(c, 400, "bad_request", `q has more than ${MAX_QUERY_WORDS} distinct words.`);
       }
@@ -106,7 +109,10 @@ export function createApp(options: AppOptions = {}) {
       let flavors: Flavor[] | undefined;
       const flavorParam = c.req.query("flavors");
       if (flavorParam) {
-        const list = flavorParam.split(",").map((f) => f.trim()).filter(Boolean);
+        const list = flavorParam
+          .split(",")
+          .map((f) => f.trim())
+          .filter(Boolean);
         const unknown = list.find((f) => !isFlavor(f));
         if (unknown !== undefined) return apiError(c, 400, "bad_request", `Unknown flavor "${unknown}".`);
         flavors = [...new Set(list)] as Flavor[];
@@ -123,7 +129,13 @@ export function createApp(options: AppOptions = {}) {
       }
 
       const result = await search(
-        { db: c.env.DB, fetch: upstreamFetch, githubToken: c.env.GITHUB_TOKEN || undefined, registry: entries, now: options.now },
+        {
+          db: c.env.DB,
+          fetch: upstreamFetch,
+          githubToken: c.env.GITHUB_TOKEN || undefined,
+          registry: entries,
+          now: options.now,
+        },
         { query, flavors, github: githubParam === "1", limit },
       );
       return c.json(result);

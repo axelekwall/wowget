@@ -83,8 +83,14 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 - Node 26 and pnpm in `service/`, a pnpm project of its own. The Bun client and `scripts/`
   stay on Bun; the root `bun test` only scans `test/`.
-- Hono for routing, Valibot for request validation, Wrangler to build, run locally and
-  deploy. D1 schema changes are Wrangler migrations in `service/migrations/`.
+- Vite+ (`vp`) is the service toolchain, configured in `service/vite.config.ts`:
+  `vp check` formats (Oxfmt), lints (Oxlint, type-aware) and type checks, `vp test` runs
+  Vitest, and `vp dev` and `vp build` run Vite with the Cloudflare Vite plugin, which runs
+  the Worker in workerd. The `vp run` tasks (`check`, `test`, `build`, `dev`) generate the
+  registry module first; CI runs the first three.
+- Hono for routing, Valibot for request validation. Wrangler deploys the build output
+  (`vp build` writes `dist/wowget/` and points Wrangler at it) and runs D1 commands. D1
+  schema changes are Wrangler migrations in `service/migrations/`.
 - Tests are Vitest inside the Workers runtime through `@cloudflare/vitest-plugin` (the
   renamed `@cloudflare/vitest-pool-workers`), against local D1 with the migrations applied.
   The source code takes an injected `fetch`, so tests never reach the network.
@@ -96,7 +102,8 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 - The catalogue import is the `CatalogueImport` Workflow (`src/catalogue/`), scheduled daily
   at 05:30 UTC with a concurrency limit of one. `scripts/import-catalogue.ts` runs the same
   import through Wrangler to load a local database for development.
-- `service-ci.yml` runs typecheck and tests. There is no deploy workflow yet.
+- `service-ci.yml` runs `vp run check`, `vp run test` and `vp run build`. There is no deploy
+  workflow yet.
 
 ### Deviations in phases 0 to 2
 

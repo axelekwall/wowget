@@ -1,6 +1,6 @@
 import { introspectWorkflowInstance } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { expect, test } from "vitest";
+import { expect, test } from "vite-plus/test";
 import { stagingStatements } from "../src/catalogue/import.ts";
 import { projectCatalog } from "../src/search/wowi-catalog.ts";
 
@@ -22,7 +22,8 @@ test("the import Workflow applies what its stage step staged", async () => {
   await instance.waitForStatus("complete");
 
   expect(await instance.getOutput()).toEqual(staged);
-  const row = await env.DB.prepare("SELECT name FROM catalogue WHERE id = 31").first<{ name: string }>();
+  const row = await env.DB.prepare("SELECT name FROM catalogue WHERE id = 31").first<{
+    name: string;
+  }>();
   expect(row?.name).toBe("Staged Addon");
 });
-

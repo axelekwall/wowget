@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "vite-plus/test";
 import type { Flavor } from "../src/flavor.ts";
 import { CachedHttp } from "../src/http.ts";
 import { RESOLVE_MAX_AGE_MS } from "../src/resolve.ts";
@@ -22,7 +22,10 @@ const betaReleaseJson = {
 
 const source = githubSource({ raw: "github:Questie/Questie", owner: "Questie", repo: "Questie" });
 
-function resolve(opts: { flavor?: Flavor; prerelease?: boolean; pin?: string } = {}, routes?: Parameters<typeof fakeFetch>[0]) {
+function resolve(
+  opts: { flavor?: Flavor; prerelease?: boolean; pin?: string } = {},
+  routes?: Parameters<typeof fakeFetch>[0],
+) {
   const fake = fakeFetch(
     routes ?? {
       [API]: () => json(releases),
@@ -64,7 +67,9 @@ describe("github source", () => {
 
     const err = await resolve({ pin: "v11.1.0", flavor: "mainline" }).result.catch((e) => e);
     expect(err.code).toBe("source");
-    expect(err.message).toContain("Questie-v11.1.0-classic.zip, Questie-v11.1.0-camelot.zip, Questie-v11.1.0-wrath.zip");
+    expect(err.message).toContain(
+      "Questie-v11.1.0-classic.zip, Questie-v11.1.0-camelot.zip, Questie-v11.1.0-wrath.zip",
+    );
   });
 
   test("skips a newest release that lacks the wanted flavor and resolves an older release", async () => {
@@ -85,10 +90,20 @@ describe("github source", () => {
       assets: names.map((name) => ({ name, browser_download_url: `${DL}/v1.0.0/${name}` })),
     });
 
-    const singleWithNolib = await resolve({}, { [API]: () => json([assets(["Foo-v1.0.0-nolib.zip", "Foo-v1.0.0.zip"])]) }).result;
+    const singleWithNolib = await resolve(
+      {},
+      { [API]: () => json([assets(["Foo-v1.0.0-nolib.zip", "Foo-v1.0.0.zip"])]) },
+    ).result;
     expect(singleWithNolib.filename).toBe("Foo-v1.0.0.zip");
 
-    const multi = assets(["Foo-vanilla.zip", "Foo-classic.zip", "Foo-retail.zip", "Foo-retail-nolib.zip", "Foo-tbc.zip", "Foo-mop.zip"]);
+    const multi = assets([
+      "Foo-vanilla.zip",
+      "Foo-classic.zip",
+      "Foo-retail.zip",
+      "Foo-retail-nolib.zip",
+      "Foo-tbc.zip",
+      "Foo-mop.zip",
+    ]);
     const routes = { [API]: () => json([multi]) };
     expect((await resolve({ flavor: "classic" }, routes).result).filename).toBe("Foo-vanilla.zip");
     expect((await resolve({ flavor: "mainline" }, routes).result).filename).toBe("Foo-retail.zip");
@@ -123,11 +138,18 @@ describe("github source", () => {
       prerelease: false,
       assets: [{ name: "Questie-v10.0.0.zip", browser_download_url: `${DL}/v10.0.0/Questie-v10.0.0.zip` }],
     };
-    const resolved = await resolve({ pin: "v10.0.0" }, { [API]: () => json(releases), [tagUrl]: () => json(old) }).result;
-    expect(resolved).toMatchObject({ releaseId: "v10.0.0", filename: "Questie-v10.0.0.zip", flavorVerified: false });
+    const resolved = await resolve({ pin: "v10.0.0" }, { [API]: () => json(releases), [tagUrl]: () => json(old) })
+      .result;
+    expect(resolved).toMatchObject({
+      releaseId: "v10.0.0",
+      filename: "Questie-v10.0.0.zip",
+      flavorVerified: false,
+    });
 
-    const draft = await resolve({ pin: "v10.0.0" }, { [API]: () => json(releases), [tagUrl]: () => json({ ...old, draft: true }) })
-      .result.catch((e) => e);
+    const draft = await resolve(
+      { pin: "v10.0.0" },
+      { [API]: () => json(releases), [tagUrl]: () => json({ ...old, draft: true }) },
+    ).result.catch((e) => e);
     expect(draft.message).toContain('no release tagged "v10.0.0"');
   });
 
@@ -139,7 +161,10 @@ describe("github source", () => {
       prerelease: false,
       assets: [{ name: "Questie.zip", browser_download_url: `${DL}/bundle/v1.0/Questie.zip` }],
     };
-    const resolved = await resolve({ pin: "bundle/v1.0" }, { [API]: () => json(releases), [tagUrl]: () => json(bundle) }).result;
+    const resolved = await resolve(
+      { pin: "bundle/v1.0" },
+      { [API]: () => json(releases), [tagUrl]: () => json(bundle) },
+    ).result;
     expect(resolved.releaseId).toBe("bundle/v1.0");
   });
 
@@ -155,14 +180,27 @@ describe("github source", () => {
     };
     const meta = {
       releases: [
-        { filename: "Questie-classic.zip", nolib: false, metadata: [{ flavor: "titan" }, { flavor: "classic" }] },
-        { filename: "Questie-classic-nolib.zip", nolib: true, metadata: [{ flavor: "mists" }, { flavor: "classic" }] },
+        {
+          filename: "Questie-classic.zip",
+          nolib: false,
+          metadata: [{ flavor: "titan" }, { flavor: "classic" }],
+        },
+        {
+          filename: "Questie-classic-nolib.zip",
+          nolib: true,
+          metadata: [{ flavor: "mists" }, { flavor: "classic" }],
+        },
       ],
     };
-    const { result, requests } = resolve({}, { [API]: () => json([release]), [`${DL}/v1.0.0/release.json`]: () => json(meta) });
+    const { result, requests } = resolve(
+      {},
+      { [API]: () => json([release]), [`${DL}/v1.0.0/release.json`]: () => json(meta) },
+    );
     const err = await result.catch((e) => e);
     expect(err.code).toBe("flavor");
-    expect(err.message).toBe('Questie/Questie v1.0.0 has no build for flavor "forever" (release.json lists: classic, mists, titan).');
+    expect(err.message).toBe(
+      'Questie/Questie v1.0.0 has no build for flavor "forever" (release.json lists: classic, mists, titan).',
+    );
     expect(requests.some((r) => r.url.endsWith(".zip"))).toBe(false);
   });
 
@@ -176,7 +214,9 @@ describe("github source", () => {
         { name: "release.json", browser_download_url: `${DL}/v1.0.0/release.json` },
       ],
     });
-    const meta = { releases: [{ filename: "Questie v1.0.0.zip", nolib: false, metadata: [{ flavor: "forever" }] }] };
+    const meta = {
+      releases: [{ filename: "Questie v1.0.0.zip", nolib: false, metadata: [{ flavor: "forever" }] }],
+    };
     const routes = (assetName: string) => ({
       [API]: () => json([release(assetName)]),
       [`${DL}/v1.0.0/release.json`]: () => json(meta),
@@ -199,13 +239,20 @@ describe("github source", () => {
         { name: "release.json", browser_download_url: `${DL}/v1.0.0/release.json` },
       ],
     };
-    const resolved = await resolve({}, { [API]: () => json([release]), [`${DL}/v1.0.0/release.json`]: () => new Response("{nope") })
-      .result;
+    const resolved = await resolve(
+      {},
+      { [API]: () => json([release]), [`${DL}/v1.0.0/release.json`]: () => new Response("{nope") },
+    ).result;
     expect(resolved).toMatchObject({ filename: "Questie.zip", flavorVerified: false });
   });
 
   test("pages past a first page of pre-releases, up to 150 releases", async () => {
-    const pre = (i: number) => ({ tag_name: `v2.0.0-beta.${i}`, draft: false, prerelease: true, assets: [] });
+    const pre = (i: number) => ({
+      tag_name: `v2.0.0-beta.${i}`,
+      draft: false,
+      prerelease: true,
+      assets: [],
+    });
     const firstPage = Array.from({ length: 30 }, (_, i) => pre(i));
     const stable = {
       tag_name: "v1.0.0",
@@ -217,7 +264,10 @@ describe("github source", () => {
     const found = await resolve({}, { [API]: () => json(firstPage), [page(2)]: () => json([pre(30), stable]) }).result;
     expect(found.releaseId).toBe("v1.0.0");
 
-    const allPre = { [API]: () => json(firstPage), ...Object.fromEntries([2, 3, 4, 5].map((n) => [page(n), () => json(firstPage)])) };
+    const allPre = {
+      [API]: () => json(firstPage),
+      ...Object.fromEntries([2, 3, 4, 5].map((n) => [page(n), () => json(firstPage)])),
+    };
     const { result, requests } = resolve({}, allPre);
     expect((await result.catch((e) => e)).message).toContain("newest 150");
     expect(requests.length).toBe(5);
@@ -225,7 +275,10 @@ describe("github source", () => {
 
   test("a rate-limited response is a rate_limited error", async () => {
     const limited = () =>
-      new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1793491200" } });
+      new Response("{}", {
+        status: 403,
+        headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1793491200" },
+      });
     const err = await resolve({}, { [API]: limited }).result.catch((e) => e);
     expect(err.code).toBe("rate_limited");
     expect(err.message).toContain("GitHub API rate limit");
@@ -243,7 +296,14 @@ describe("github source", () => {
       tag_name: "v1.0.0",
       draft: false,
       prerelease: false,
-      assets: [{ name: "Questie.zip", browser_download_url: `${DL}/v1.0.0/Questie.zip`, digest: `sha256:${hex}`, size: 1234 }],
+      assets: [
+        {
+          name: "Questie.zip",
+          browser_download_url: `${DL}/v1.0.0/Questie.zip`,
+          digest: `sha256:${hex}`,
+          size: 1234,
+        },
+      ],
     };
     const resolved = await resolve({}, { [API]: () => json([release]) }).result;
     expect(resolved).toMatchObject({ sha256: hex, size: 1234 });

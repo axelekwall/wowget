@@ -1,3 +1,18 @@
 allowBuilds:
   esbuild: true
   workerd: true
+catalog:
+  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
+  vitest: 5.1.1
+  vite-plus: 1.8.0
+minimumReleaseAgeExclude:
+  - "@cloudflare/vitest-plugin@1.10.1"
+  - miniflare@5.20261127.1-beta
+overrides:
+  vite@*: "catalog:"
+  vitest@*: "catalog:"
+peerDependencyRules:
+  allowAny:
+    - vitest
+  allowedVersions:
+    vitest: "*"

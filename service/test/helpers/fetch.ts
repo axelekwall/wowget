@@ -6,7 +6,10 @@ export interface Recorded {
 }
 
 /** A fake fetch answering from `routes` by exact URL; unknown URLs get a 404. */
-export function fakeFetch(routes: Record<string, (req: Recorded) => Response>): { fetch: FetchFn; requests: Recorded[] } {
+export function fakeFetch(routes: Record<string, (req: Recorded) => Response>): {
+  fetch: FetchFn;
+  requests: Recorded[];
+} {
   const requests: Recorded[] = [];
   const fetch: FetchFn = async (input, init) => {
     const req = { url: input, headers: new Headers(init?.headers) };

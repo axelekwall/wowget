@@ -88,7 +88,10 @@ function parseEntry(raw: unknown, strict: boolean): RegistryEntry | string[] {
   if (raw.description !== undefined && (typeof raw.description !== "string" || raw.description.includes("\n"))) {
     problems.push("description must be a one-line string");
   }
-  if (raw.disabled !== undefined && (typeof raw.disabled !== "string" || raw.disabled === "" || raw.disabled.includes("\n"))) {
+  if (
+    raw.disabled !== undefined &&
+    (typeof raw.disabled !== "string" || raw.disabled === "" || raw.disabled.includes("\n"))
+  ) {
     problems.push("disabled must be a non-empty one-line string");
   }
 
@@ -177,7 +180,13 @@ export function registryDocument(entries: RegistryEntry[], version: string): Reg
 /** Reads entries back from a registry document. */
 export function documentEntries(doc: RegistryDocument): RegistryEntry[] {
   return doc.addons.map((a) => {
-    const entry: RegistryEntry = { name: a.name, source: a.source, flavors: a.flavors, folders: a.folders, aliases: a.aliases };
+    const entry: RegistryEntry = {
+      name: a.name,
+      source: a.source,
+      flavors: a.flavors,
+      folders: a.folders,
+      aliases: a.aliases,
+    };
     if (a.description) entry.description = a.description;
     if (a.disabled) entry.disabled = a.disabled;
     return entry;

@@ -83,11 +83,14 @@ if (!values["dry-run"] && (diff.changed.length || diff.removed.length)) {
     await rm(dir, { recursive: true, force: true });
   }
   wrangler(["--command", applySql(importId, new Date().toISOString())]);
-  const status = query(`SELECT status FROM catalogue_imports WHERE id = '${importId}'`)[0]?.status;
+  const status = query(`SELECT status FROM catalogue_imports WHERE id = '${importId}'`)[0]?.status as
+    | string
+    | undefined;
   if (status !== "applied") {
-    console.error(`Import ${importId} was not applied (status: ${String(status ?? "missing")}).`);
+    console.error(`Import ${importId} was not applied (status: ${status ?? "missing"}).`);
     process.exit(1);
   }
-  console.log(`Applied import ${importId}; the catalogue has ${query("SELECT COUNT(*) AS n FROM catalogue")[0]?.n} entries.`);
+  const count = query("SELECT COUNT(*) AS n FROM catalogue")[0]?.n as number;
+  console.log(`Applied import ${importId}; the catalogue has ${count} entries.`);
 }
 console.log(`Done in ${((performance.now() - started) / 1000).toFixed(1)} s.`);

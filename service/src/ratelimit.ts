@@ -15,5 +15,5 @@ export async function ipHash(ip: string, salt: string | undefined, now: Date = n
   const day = now.toISOString().slice(0, 10);
   const data = new TextEncoder().encode(`${salt || DEV_SALT}\n${day}\n${ip}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
-  return [...digest.slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return Array.from(digest.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
 }

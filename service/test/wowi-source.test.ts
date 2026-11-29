@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "vite-plus/test";
 import { CachedHttp } from "../src/http.ts";
 import { RESOLVE_MAX_AGE_MS } from "../src/resolve.ts";
 import { wowiSource } from "../src/sources/wowi.ts";
@@ -20,7 +20,10 @@ const sampleDetails = [
 
 function httpFor(routes: Parameters<typeof fakeFetch>[0]) {
   const fake = fakeFetch(routes);
-  return { http: new CachedHttp({ fetch: fake.fetch, maxAgeMs: RESOLVE_MAX_AGE_MS }), requests: fake.requests };
+  return {
+    http: new CachedHttp({ fetch: fake.fetch, maxAgeMs: RESOLVE_MAX_AGE_MS }),
+    requests: fake.requests,
+  };
 }
 
 const src = wowiSource({ raw: "wowi:26270", id: "26270" });

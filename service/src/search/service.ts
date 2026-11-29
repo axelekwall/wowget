@@ -115,9 +115,14 @@ function all(...conditions: Condition[]): Condition {
  * popularity, so a cap only drops rows that would rank below MAX_CANDIDATES more popular ones
  * of the same kind.
  */
-export async function catalogueCandidates(db: D1Database, query: string, flavors?: readonly Flavor[]): Promise<CatalogEntry[]> {
+export async function catalogueCandidates(
+  db: D1Database,
+  query: string,
+  flavors?: readonly Flavor[],
+): Promise<CatalogEntry[]> {
   const words = [...new Set(queryWords(query))];
-  if (words.length > MAX_QUERY_WORDS) throw new RangeError(`A query may have at most ${MAX_QUERY_WORDS} distinct words.`);
+  if (words.length > MAX_QUERY_WORDS)
+    throw new RangeError(`A query may have at most ${MAX_QUERY_WORDS} distinct words.`);
   const q = normaliseName(query);
   if (words.length === 0 || !q) return [];
   const columns = "id, name, author, version, updated_at, downloads_monthly, versions, folders, url";
@@ -158,7 +163,10 @@ async function githubRows(deps: SearchDeps, query: string): Promise<SearchRow[]>
     now,
   });
   const rows = await searchGithub(http, q);
-  if (http.dirty) await saveBundles(deps.db, [[key, http.bundle]], now()).catch((err) => console.error("saving the search cache failed", err));
+  if (http.dirty)
+    await saveBundles(deps.db, [[key, http.bundle]], now()).catch((err) =>
+      console.error("saving the search cache failed", err),
+    );
   return rows;
 }
 

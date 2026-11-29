@@ -123,7 +123,7 @@ function prepare(raw: unknown, index: number): Job | ItemError {
  */
 export async function resolveItems(items: unknown[], deps: ResolveDeps): Promise<ResolveOutcome> {
   const now = deps.now ?? Date.now;
-  const results: ResolveResult[] = new Array(items.length);
+  const results: ResolveResult[] = [];
   const jobs: Job[] = [];
   items.forEach((raw, index) => {
     const job = prepare(raw, index);
@@ -162,7 +162,9 @@ export async function resolveItems(items: unknown[], deps: ResolveDeps): Promise
     }),
   );
 
-  const dirty = [...clients].filter(([, http]) => http.dirty).map(([key, http]) => [key, http.bundle] as [string, typeof http.bundle]);
+  const dirty = [...clients]
+    .filter(([, http]) => http.dirty)
+    .map(([key, http]) => [key, http.bundle] as [string, typeof http.bundle]);
   try {
     await saveBundles(deps.db, dirty, now());
   } catch (err) {

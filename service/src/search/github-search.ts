@@ -41,9 +41,13 @@ export async function searchGithub(http: Http, query: string): Promise<SearchRow
     });
   } catch (err) {
     if (err instanceof HttpStatusError && (err.status === 403 || err.status === 429)) {
-      throw new WowgetError("rate_limited", "the service reached the GitHub search rate limit; try again in a minute.", {
-        cause: err,
-      });
+      throw new WowgetError(
+        "rate_limited",
+        "the service reached the GitHub search rate limit; try again in a minute.",
+        {
+          cause: err,
+        },
+      );
     }
     throw err;
   }

@@ -1,5 +1,11 @@
 import type { FetchFn } from "../http.ts";
-import { CATALOG_URL, catalogFlavorMask, catalogSearchText, projectCatalog, type CatalogEntry } from "../search/wowi-catalog.ts";
+import {
+  CATALOG_URL,
+  catalogFlavorMask,
+  catalogSearchText,
+  projectCatalog,
+  type CatalogEntry,
+} from "../search/wowi-catalog.ts";
 
 /** The catalogue table's columns, in the order records hold them. */
 export const CATALOGUE_COLUMNS = [
@@ -92,8 +98,8 @@ export function activeImportSql(importId: string, startedAt: string): string {
 
 /** Throws ImportBusyError when `rows` (from activeImportSql) name a running import. */
 export function checkNotBusy(rows: Record<string, unknown>[]): void {
-  const other = rows[0]?.id;
-  if (other !== undefined) throw new ImportBusyError(`Import ${String(other)} is still staging; try again later.`);
+  const other = rows[0]?.id as string | undefined;
+  if (other !== undefined) throw new ImportBusyError(`Import ${other} is still staging; try again later.`);
 }
 
 /** Thrown when a download is too small to replace the catalogue it would shrink. */
@@ -102,7 +108,9 @@ export class CatalogueTooSmallError extends Error {}
 /** A truncated or empty download must not wipe the catalogue. */
 export function checkSize(live: number, next: number): void {
   if (live > 0 && next < live / 2) {
-    throw new CatalogueTooSmallError(`The download has ${next} entries, fewer than half of the ${live} in D1; not importing.`);
+    throw new CatalogueTooSmallError(
+      `The download has ${next} entries, fewer than half of the ${live} in D1; not importing.`,
+    );
   }
 }
 
@@ -148,10 +156,14 @@ export function stagingStatements(importId: string, diff: CatalogueDiff, entries
   ];
   for (const chunk of chunks(diff.changed, ROWS_PER_INSERT)) {
     const rows = chunk.map((e) => `(${[id, ...catalogueRecord(e).map(sqlValue)].join(", ")})`);
-    statements.push(`INSERT INTO catalogue_staging (import_id, ${CATALOGUE_COLUMNS.join(", ")}) VALUES\n${rows.join(",\n")}`);
+    statements.push(
+      `INSERT INTO catalogue_staging (import_id, ${CATALOGUE_COLUMNS.join(", ")}) VALUES\n${rows.join(",\n")}`,
+    );
   }
   for (const chunk of chunks(diff.removed, IDS_PER_INSERT)) {
-    statements.push(`INSERT INTO catalogue_staging_removed (import_id, id) VALUES ${chunk.map((r) => `(${id}, ${Number(r)})`).join(", ")}`);
+    statements.push(
+      `INSERT INTO catalogue_staging_removed (import_id, id) VALUES ${chunk.map((r) => `(${id}, ${Number(r)})`).join(", ")}`,
+    );
   }
   return statements;
 }
@@ -205,6 +217,10 @@ export class ImportNotStagedError extends Error {}
 /** Applies a staged import. Applying one that is already applied does nothing. */
 export async function applyImport(db: D1Database, importId: string, appliedAt: string): Promise<void> {
   await db.prepare(applySql(importId, appliedAt)).run();
-  const row = await db.prepare("SELECT status FROM catalogue_imports WHERE id = ?").bind(importId).first<{ status: string }>();
-  if (row?.status !== "applied") throw new ImportNotStagedError(`Import ${importId} was not applied (status: ${row?.status ?? "missing"}).`);
+  const row = await db
+    .prepare("SELECT status FROM catalogue_imports WHERE id = ?")
+    .bind(importId)
+    .first<{ status: string }>();
+  if (row?.status !== "applied")
+    throw new ImportNotStagedError(`Import ${importId} was not applied (status: ${row?.status ?? "missing"}).`);
 }

@@ -18,7 +18,8 @@ export async function loadBundles(db: D1Database, keys: string[]): Promise<Map<s
   for (const row of results) {
     try {
       const parsed: unknown = JSON.parse(row.body);
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) bundles.set(row.key, parsed as CacheBundle);
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed))
+        bundles.set(row.key, parsed as CacheBundle);
     } catch {
       // An unreadable row is replaced on the next write.
     }
