@@ -31,11 +31,12 @@ cd service, then (Vite+; `pnpm exec vp` without the global `vp`):
 vp install               service dependencies; run it first in every new checkout or worktree
 vp run check             format check, lint and type check over the service, tests and scripts
 vp run test              Vitest in the Workers runtime, with local D1
-vp run build             build the Worker into dist/
-vp run deploy            build, then wrangler deploy the build (needs Cloudflare credentials)
-vp run dev               the Worker in workerd through the Cloudflare Vite plugin
+vp run build             cf build: the Worker into .cloudflare/output/
+vp run deploy            cf deploy: build and upload (needs Cloudflare credentials)
+vp run deploy:check      build, then a cf deploy dry run that checks the bindings (what CI runs)
+vp run dev               cf dev: the Worker in workerd through the Cloudflare Vite plugin
 vp check --fix           format and apply lint fixes
-vp run migrate:local     apply migrations/ to the local D1 database
+vp run migrate:local     apply migrations/ to the local D1 database (migrate:remote: Cloudflare's)
 vp run catalogue:import --local   load the WoWInterface catalogue into the local D1
 ```
 
@@ -61,7 +62,7 @@ src/tui/       the terminal UI (OpenTUI). Imports only from src/core.
 scripts/       release, registry and maintenance scripts that CI and contributors run
 registry/      addons.toml, the curated registry that search and bare-name add read
 test/          bun tests; helpers/tmp.ts for temp directories, helpers/fetch.ts for a fake fetch
-service/       the Cloudflare Worker (Hono, D1, Wrangler) of docs/SPEC-SERVICE.md; its own pnpm
+service/       the Cloudflare Worker (Hono, D1, cf CLI) of docs/SPEC-SERVICE.md; its own pnpm
                and Vite+ project with src/, test/ (Vitest), migrations/ and scripts/
 ```
 

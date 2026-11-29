@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: process.env.VITEST
     ? [
         cloudflareTest(async () => ({
-          wrangler: { configPath: "./wrangler.jsonc" },
+          config: true,
           miniflare: {
             bindings: {
               TEST_MIGRATIONS: await readD1Migrations(join(import.meta.dirname, "migrations")),
@@ -25,11 +25,13 @@ export default defineConfig({
       registry: { command: "node scripts/build-registry.ts", cache: false },
       check: { command: "vp check", dependsOn: ["registry"], cache: false },
       test: { command: "vp test run", dependsOn: ["registry"], cache: false },
-      build: { command: "vp build", dependsOn: ["registry"], cache: false },
-      dev: { command: "vp dev", dependsOn: ["registry"], cache: false },
-      // wrangler deploy uploads whatever dist/ holds, so it always follows a fresh build.
-      deploy: { command: "wrangler deploy", dependsOn: ["build"], cache: false },
-      "migrate:local": { command: "wrangler d1 migrations apply DB --local", cache: false },
+      // cf build and cf deploy run `vp build` themselves; deploy always uploads a fresh build.
+      build: { command: "cf build", dependsOn: ["registry"], cache: false },
+      dev: { command: "cf dev", dependsOn: ["registry"], cache: false },
+      deploy: { command: "cf deploy", dependsOn: ["registry"], cache: false },
+      "deploy:check": { command: "cf deploy --prebuilt --dry-run", dependsOn: ["build"], cache: false },
+      "migrate:local": { command: "node scripts/migrate.ts --local", cache: false },
+      "migrate:remote": { command: "node scripts/migrate.ts --remote", cache: false },
       "catalogue:import": { command: "node scripts/import-catalogue.ts", cache: false },
     },
   },
@@ -42,7 +44,7 @@ export default defineConfig({
     ignorePatterns: ["src/generated/**", "test/fixtures/**"],
   },
   lint: {
-    ignorePatterns: ["src/generated/**", "dist/**"],
+    ignorePatterns: ["src/generated/**", ".cloudflare/**"],
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     options: { typeAware: true, typeCheck: true },

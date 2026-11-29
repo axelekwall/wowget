@@ -7,7 +7,7 @@ import { applyImport, CatalogueTooSmallError, ImportNotStagedError, stageImport,
 const upstreamFetch: FetchFn = (input, init) => fetch(input, init);
 
 /**
- * Loads the WoWInterface catalogue into D1 on the schedule in wrangler.jsonc. Staging writes
+ * Loads the WoWInterface catalogue into D1 on the schedule in cloudflare.config.ts. Staging writes
  * only the rows that differ from the live catalogue; applying is one statement, so search sees
  * either the old catalogue or the new one.
  */

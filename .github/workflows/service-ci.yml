@@ -21,6 +21,9 @@ concurrency:
   group: service-ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
+env:
+  CF_SEND_TELEMETRY: "false"
+
 defaults:
   run:
     working-directory: service
@@ -41,4 +44,4 @@ jobs:
             args: ["--frozen-lockfile"]
       - run: vp run check
       - run: vp run test
-      - run: vp run build
+      - run: vp run deploy:check

@@ -1,13 +1,12 @@
 /**
- * Imports the WoWInterface catalogue into a D1 database through Wrangler, for local
- * development. The deployed service imports on a schedule with the CatalogueImport Workflow.
+ * Imports the WoWInterface catalogue into the DB binding's D1 database through the cf CLI, for
+ * local development. The deployed service imports on a schedule with the CatalogueImport Workflow.
  *
- *   node scripts/import-catalogue.ts (--local | --remote) [--input <filelist.json>] [--database <name>] [--dry-run]
+ *   node scripts/import-catalogue.ts (--local | --remote) [--input <filelist.json>] [--dry-run]
  *
  * Downloads filelist.json (or reads --input), compares it with the live catalogue and stages
  * only changed rows and removed ids; one statement then applies them.
  */
-import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,14 +23,13 @@ import {
   uniqueById,
 } from "../src/catalogue/import.ts";
 import { projectCatalog } from "../src/search/wowi-catalog.ts";
+import { cf, databaseId } from "./lib/cf.ts";
 
-const root = join(import.meta.dirname, "..");
 const { values } = parseArgs({
   options: {
     local: { type: "boolean", default: false },
     remote: { type: "boolean", default: false },
     input: { type: "string" },
-    database: { type: "string", default: "DB" },
     "dry-run": { type: "boolean", default: false },
   },
 });
@@ -39,26 +37,21 @@ if (values.local === values.remote) {
   console.error("Pass exactly one of --local and --remote.");
   process.exit(2);
 }
-const target = values.local ? "--local" : "--remote";
-const wranglerBin = join(root, "node_modules", ".bin", process.platform === "win32" ? "wrangler.cmd" : "wrangler");
+const target = values.local ? ["--local"] : [];
 
-function wrangler(args: string[]): string {
-  const result = spawnSync(wranglerBin, ["d1", "execute", values.database!, target, "--yes", ...args], {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (result.status !== 0) {
-    throw new Error(`wrangler d1 execute failed (exit ${result.status}):\n${result.stderr || result.stdout}`);
-  }
-  return result.stdout;
+interface RawResult {
+  results: { columns: string[]; rows: unknown[][] };
 }
 
-function query(sql: string): Record<string, unknown>[] {
-  const parsed: unknown = JSON.parse(wrangler(["--json", "--command", sql]));
-  const first = Array.isArray(parsed) ? parsed[0] : undefined;
-  return (first?.results ?? []) as Record<string, unknown>[];
+/** Runs statements as one batch and returns the last one's rows as objects. */
+function run(args: string[]): Record<string, unknown>[] {
+  const parsed = JSON.parse(cf(["d1", "raw", databaseId, ...target, ...args])) as RawResult[];
+  const last = parsed.at(-1)?.results;
+  if (!last) return [];
+  return last.rows.map((row) => Object.fromEntries(last.columns.map((c, i) => [c, row[i]])));
 }
+
+const query = (sql: string) => run(["--sql", sql]);
 
 const started = performance.now();
 const importId = new Date().toISOString();
@@ -76,13 +69,15 @@ console.log(`Changes: ${diff.changed.length} rows to write, ${diff.removed.lengt
 if (!values["dry-run"] && (diff.changed.length || diff.removed.length)) {
   const dir = await mkdtemp(join(tmpdir(), "wowget-catalogue-"));
   try {
-    const file = join(dir, "staging.sql");
-    await writeFile(file, `${stagingStatements(importId, diff, entries.length, importId).join(";\n")};\n`);
-    wrangler(["--file", file]);
+    // The staged rows are megabytes of SQL, too long for a command line.
+    const file = join(dir, "staging.json");
+    const statements = stagingStatements(importId, diff, entries.length, importId);
+    await writeFile(file, JSON.stringify(statements.map((sql) => ({ sql }))));
+    run(["--batch", `@${file}`]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-  wrangler(["--command", applySql(importId, new Date().toISOString())]);
+  query(applySql(importId, new Date().toISOString()));
   const status = query(`SELECT status FROM catalogue_imports WHERE id = '${importId}'`)[0]?.status as
     | string
     | undefined;

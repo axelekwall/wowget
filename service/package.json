@@ -8,14 +8,14 @@
     "valibot": "1.5.0"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.70.2",
+    "@cloudflare/vite-plugin": "2.0.0-rc.6",
     "@cloudflare/vitest-plugin": "1.9.2",
     "@cloudflare/workers-types": "5.20261128.1",
     "@types/node": "26.6.4",
+    "cf": "1.0.0-rc.6",
     "smol-toml": "1.9.1",
     "vite-plus": "catalog:",
-    "vitest": "catalog:",
-    "wrangler": "4.168.0"
+    "vitest": "catalog:"
   },
   "engines": {
     "node": ">=26"

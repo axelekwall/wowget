@@ -1,6 +1,6 @@
 export interface Env {
   DB: D1Database;
-  /** Imports the WoWInterface catalogue; scheduled in wrangler.jsonc. */
+  /** Imports the WoWInterface catalogue; scheduled in cloudflare.config.ts. */
   CATALOGUE_IMPORT: Workflow;
   RESOLVE_LIMITER: RateLimit;
   SEARCH_LIMITER: RateLimit;

@@ -26,7 +26,7 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 ## Platform
 
 - Cloudflare Workers, TypeScript, in `service/` in this repository, deployed
-  with Wrangler.
+  with the `cf` CLI from `service/cloudflare.config.ts`.
 - **D1** (SQLite) for the registry, suggestions, search index and release
   cache. The optional dashboard also uses D1 for accounts, credentials,
   devices, last reports and pending operations. D1 has no interactive
@@ -47,7 +47,7 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 - **Cloudflare Access** in front of `/admin/*`.
 - **Workflows** run every background job: the catalogue import, registry
   and suggestion checks, and housekeeping. Each job is a Workflow class
-  exported by the Worker, with its cron schedule in `wrangler.jsonc`.
+  exported by the Worker, with its cron schedule in `cloudflare.config.ts`.
   Workflows retry each step on its own, keep completed steps across
   retries and restarts, and cap concurrent instances, so the service needs
   no job table of its own. The admin Recheck action and a new suggestion
@@ -85,13 +85,16 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
   stay on Bun; the root `bun test` only scans `test/`.
 - Vite+ (`vp`) is the service toolchain, configured in `service/vite.config.ts`: `vp check`
   checks formatting (Oxfmt), lints (Oxlint, type-aware) and type checks, `vp test` runs
-  Vitest, and `vp dev` and `vp build` run Vite with the Cloudflare Vite plugin, which runs
-  the Worker in workerd. The `vp run` tasks (`check`, `test`, `build`, `dev`) generate the
-  registry module first; CI runs the first three.
-- Hono for routing, Valibot for request validation. Wrangler deploys the build output
-  (`vp build` writes `dist/wowget/` and points Wrangler at it; `vp run deploy` builds
-  first) and runs D1 commands. D1 schema changes are Wrangler migrations in
-  `service/migrations/`.
+  Vitest. The `vp run` tasks (`check`, `test`, `build`, `dev`, `deploy`) generate the
+  registry module first. CI runs `check`, `test` and `deploy:check`, a build followed by a
+  `cf deploy` dry run.
+- The `cf` CLI (Cloudflare's CLI, a 1.0 release candidate) replaces Wrangler. The Worker,
+  its bindings and the Workflow schedule are declared in `service/cloudflare.config.ts`,
+  which the Cloudflare Vite plugin 2.0 and the Vitest integration also read. `cf dev`,
+  `cf build` and `cf deploy` run Vite through Vite+, with the Worker in workerd; the build
+  goes to `.cloudflare/output/`. D1 schema changes are migrations in `service/migrations/`,
+  applied with `cf d1 migrations apply`, which takes the database id from the config.
+- Hono for routing, Valibot for request validation.
 - Tests are Vitest inside the Workers runtime through `@cloudflare/vitest-plugin` (the
   renamed `@cloudflare/vitest-pool-workers`), against local D1 with the migrations applied.
   The source code takes an injected `fetch`, so tests never reach the network.
@@ -102,9 +105,9 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
   characters. Ranking runs in the Worker on the matching rows.
 - The catalogue import is the `CatalogueImport` Workflow (`src/catalogue/`), scheduled daily
   at 05:30 UTC with a concurrency limit of one. `scripts/import-catalogue.ts` runs the same
-  import through Wrangler to load a local database for development.
-- `service-ci.yml` runs `vp run check`, `vp run test` and `vp run build`. There is no deploy
-  workflow yet.
+  import through `cf d1 raw` to load a local database for development.
+- `service-ci.yml` runs `vp run check`, `vp run test` and `vp run deploy:check`. There is no
+  deploy workflow yet.
 
 ### Deviations in phases 0 to 2
 
