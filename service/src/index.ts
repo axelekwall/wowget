@@ -139,4 +139,6 @@ export function createApp(options: AppOptions = {}) {
   return app;
 }
 
+export { CatalogueImport } from "./catalogue/workflow.ts";
+
 export default createApp();

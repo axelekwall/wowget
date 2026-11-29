@@ -7,10 +7,9 @@ on:
       - "docs/**"
       - "**/*.md"
       - "LICENSE"
-      # The service has its own workflows.
+      # The service has its own workflow.
       - "service/**"
       - ".github/workflows/service-ci.yml"
-      - ".github/workflows/catalogue-import.yml"
   pull_request:
     paths-ignore:
       - "docs/**"
@@ -18,7 +17,6 @@ on:
       - "LICENSE"
       - "service/**"
       - ".github/workflows/service-ci.yml"
-      - ".github/workflows/catalogue-import.yml"
 
 permissions:
   contents: read

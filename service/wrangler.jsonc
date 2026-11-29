@@ -15,6 +15,16 @@
       "migrations_dir": "migrations"
     }
   ],
+  "workflows": [
+    {
+      "name": "wowget-catalogue-import",
+      "binding": "CATALOGUE_IMPORT",
+      "class_name": "CatalogueImport",
+      "schedules": ["30 5 * * *"],
+      "concurrency": { "limit": 1 }
+    }
+  ],
+  "observability": { "enabled": true },
   "ratelimits": [
     { "name": "RESOLVE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
     { "name": "SEARCH_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },

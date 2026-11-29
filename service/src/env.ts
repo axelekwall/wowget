@@ -1,5 +1,7 @@
 export interface Env {
   DB: D1Database;
+  /** Imports the WoWInterface catalogue; scheduled in wrangler.jsonc. */
+  CATALOGUE_IMPORT: Workflow;
   RESOLVE_LIMITER: RateLimit;
   SEARCH_LIMITER: RateLimit;
   /** Applies on top of SEARCH_LIMITER to searches with github=1. */

@@ -53,12 +53,10 @@ CREATE TRIGGER catalogue_fts_update AFTER UPDATE ON catalogue BEGIN
 END;
 
 -- Catalogue imports. An import stages its changed rows and removed ids, then applies them by
--- moving its status from 'staging' to 'applied' (see catalogue_import_apply). full = 1 means
--- the staged rows are the whole catalogue, so every other row is removed.
+-- moving its status from 'staging' to 'applied' (see catalogue_import_apply).
 CREATE TABLE catalogue_imports (
   id TEXT PRIMARY KEY,
   status TEXT NOT NULL CHECK (status IN ('staging', 'applied', 'abandoned')),
-  full INTEGER NOT NULL DEFAULT 0,
   entries INTEGER NOT NULL,
   changed INTEGER NOT NULL,
   removed INTEGER NOT NULL,
@@ -89,13 +87,11 @@ CREATE TABLE catalogue_staging_removed (
 );
 
 -- A single UPDATE statement, with everything its trigger does, is atomic in SQLite. Applying an
--- import through this trigger therefore replaces the catalogue in one step even when the
--- statement is sent with `wrangler d1 execute`, which offers no transaction.
+-- import through this trigger replaces the catalogue in one step, however many batches
+-- staged it.
 CREATE TRIGGER catalogue_import_apply AFTER UPDATE OF status ON catalogue_imports
 WHEN old.status = 'staging' AND new.status = 'applied'
 BEGIN
-  DELETE FROM catalogue
-  WHERE new.full = 1 AND id NOT IN (SELECT id FROM catalogue_staging WHERE import_id = new.id);
   DELETE FROM catalogue
   WHERE id IN (SELECT id FROM catalogue_staging_removed WHERE import_id = new.id);
   INSERT INTO catalogue (id, name, author, version, updated_at, downloads_monthly, versions, flavors, folders, url, search_text)

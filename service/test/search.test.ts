@@ -1,13 +1,13 @@
 import { env } from "cloudflare:workers";
-import { describe, expect, test } from "vitest";
-import { applySql, diffCatalogue, sqlValue, stagingSql } from "../scripts/lib/catalogue-sql.ts";
+import { beforeEach, describe, expect, test } from "vitest";
+import { applyImport, applySql, CatalogueTooSmallError, sqlValue, stageImport, stagingStatements } from "../src/catalogue/import.ts";
 import { CachedHttp } from "../src/http.ts";
 import { parseRegistry } from "../src/registry.ts";
 import { githubSearchUrl, searchGithub } from "../src/search/github-search.ts";
 import { dedupe, matchTier, rankRows, type SearchRow } from "../src/search/index.ts";
 import { registryRows } from "../src/search/registry.ts";
 import { catalogueCandidates, search } from "../src/search/service.ts";
-import { catalogRow, decodeEntities, flavorsForVersions, projectCatalog } from "../src/search/wowi-catalog.ts";
+import { CATALOG_URL, catalogRow, decodeEntities, flavorsForVersions, projectCatalog } from "../src/search/wowi-catalog.ts";
 import { fakeFetch, json } from "./helpers/fetch.ts";
 
 const REGISTRY = {
@@ -55,20 +55,21 @@ function row(partial: Partial<SearchRow> & Pick<SearchRow, "name" | "origin">): 
   return { source: `wowi:${partial.name.length}`, flavors: {}, aliases: [], folders: [], ...partial };
 }
 
-/** Stages and applies an import of `filelist` against the test database, the way the import script does. */
-async function importCatalogue(filelist: unknown[], previous?: unknown[]) {
-  const entries = projectCatalog(filelist);
-  const diff = diffCatalogue(previous ? projectCatalog(previous) : undefined, entries);
-  const id = `import-${crypto.randomUUID()}`;
-  await runScript(stagingSql(id, diff, entries.length, "2026-11-21T00:00:00Z"));
-  await env.DB.prepare(applySql(id, "2026-11-21T00:01:00Z")).run();
-  return id;
-}
+// Tests share one database; each starts from an empty catalogue.
+beforeEach(async () => {
+  await env.DB.batch(
+    ["catalogue", "catalogue_imports", "catalogue_staging", "catalogue_staging_removed"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
+  );
+});
 
-/** Runs a script of statements one by one; D1's exec() only takes statements on single lines. */
-async function runScript(sql: string) {
-  const statements = sql.split(/;\n/).map((s) => s.trim()).filter(Boolean);
-  await env.DB.batch(statements.map((s) => env.DB.prepare(s)));
+const catalogueFetch = (filelist: unknown[]) => fakeFetch({ [CATALOG_URL]: () => json(filelist) }).fetch;
+
+/** Stages and applies an import of `filelist` against the test database, as the import Workflow does. */
+async function importCatalogue(filelist: unknown[]) {
+  const id = `import-${crypto.randomUUID()}`;
+  const staged = await stageImport(env.DB, catalogueFetch(filelist), id, "2026-11-21T00:00:00Z");
+  if (staged) await applyImport(env.DB, id, "2026-11-21T00:01:00Z");
+  return staged;
 }
 
 describe("matching and ranking", () => {
@@ -139,10 +140,11 @@ describe("WoWInterface catalogue", () => {
 });
 
 describe("catalogue import", () => {
-  test("a full import loads every entry and a later diff applies only changes", async () => {
-    await importCatalogue(FILELIST);
-    const names = async () =>
-      (await env.DB.prepare("SELECT id, name FROM catalogue ORDER BY id").all<{ id: number; name: string }>()).results;
+  const names = async () =>
+    (await env.DB.prepare("SELECT id, name FROM catalogue ORDER BY id").all<{ id: number; name: string }>()).results;
+
+  test("the first import loads every entry and a later one writes only the changes", async () => {
+    expect(await importCatalogue(FILELIST)).toMatchObject({ entries: 3, changed: 3, removed: 0 });
     expect(await names()).toEqual([
       { id: 7, name: "Foo Bars" },
       { id: 8, name: "Questie mirror" },
@@ -150,10 +152,7 @@ describe("catalogue import", () => {
     ]);
 
     const next = [{ ...FILELIST[0], UIName: "Foo Renamed" }, FILELIST[1], { UID: "9", UIName: "New", UIDir: ["New"] }];
-    const diff = diffCatalogue(projectCatalog(FILELIST), projectCatalog(next));
-    expect(diff.changed.map((e) => e.id)).toEqual(["42", "9"]);
-    expect(diff.removed).toEqual(["8"]);
-    await importCatalogue(next, FILELIST);
+    expect(await importCatalogue(next)).toMatchObject({ entries: 3, changed: 2, removed: 1 });
     expect(await names()).toEqual([
       { id: 7, name: "Foo Bars" },
       { id: 9, name: "New" },
@@ -164,33 +163,54 @@ describe("catalogue import", () => {
     expect(await catalogueCandidates(env.DB, "mirror")).toEqual([]);
     const staged = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM catalogue_staging) + (SELECT COUNT(*) FROM catalogue_staging_removed) AS n").first<{ n: number }>();
     expect(staged?.n).toBe(0);
+
+    // An unchanged download stages nothing.
+    expect(await importCatalogue(next)).toBeNull();
+  });
+
+  test("a download with fewer than half the live entries is refused", async () => {
+    await importCatalogue(FILELIST);
+    await expect(stageImport(env.DB, catalogueFetch([FILELIST[0]]), "small", "2026-11-21T00:00:00Z")).rejects.toThrow(
+      CatalogueTooSmallError,
+    );
+    expect(await names()).toHaveLength(3);
   });
 
   test("a staged import changes nothing until it is applied, and a newer import abandons it", async () => {
     await importCatalogue(FILELIST);
-    const entries = projectCatalog([FILELIST[1]]);
-    await runScript(stagingSql("unfinished", { full: true, changed: entries, removed: [] }, 1, "2026-11-21T00:00:00Z"));
-    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM catalogue").first<{ n: number }>())?.n).toBe(3);
+    const entries = projectCatalog([{ ...FILELIST[1], UIName: "Unfinished" }]);
+    const statements = stagingStatements("unfinished", { changed: entries, removed: [] }, 1, "2026-11-21T00:00:00Z");
+    await env.DB.batch(statements.map((s) => env.DB.prepare(s)));
+    expect((await names()).map((r) => r.name)).not.toContain("Unfinished");
 
-    await importCatalogue(FILELIST);
+    await importCatalogue([...FILELIST, { UID: "9", UIName: "New" }]);
     const status = await env.DB.prepare("SELECT status FROM catalogue_imports WHERE id = 'unfinished'").first<{ status: string }>();
     expect(status?.status).toBe("abandoned");
     // Applying an abandoned import does nothing.
-    await env.DB.prepare(applySql("unfinished", "2026-11-21T00:02:00Z")).run();
-    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM catalogue").first<{ n: number }>())?.n).toBe(3);
+    await expect(applyImport(env.DB, "unfinished", "2026-11-21T00:02:00Z")).rejects.toThrow("abandoned");
+    expect((await names()).map((r) => r.name)).not.toContain("Unfinished");
+  });
+
+  test("a retried import stages again under the same id", async () => {
+    await stageImport(env.DB, catalogueFetch(FILELIST), "retried", "2026-11-21T00:00:00Z");
+    await stageImport(env.DB, catalogueFetch(FILELIST), "retried", "2026-11-21T00:00:00Z");
+    await applyImport(env.DB, "retried", "2026-11-21T00:01:00Z");
+    expect(await names()).toHaveLength(3);
+    // Applying twice is harmless.
+    await applyImport(env.DB, "retried", "2026-11-21T00:02:00Z");
+    await env.DB.prepare(applySql("retried", "2026-11-21T00:03:00Z")).run();
+    expect(await names()).toHaveLength(3);
   });
 
   test("a repeated id keeps its first entry", async () => {
-    const twice = [...FILELIST, { ...FILELIST[1], UIName: "Foo Bars again" }];
-    expect(diffCatalogue(undefined, projectCatalog(twice)).changed.map((e) => e.name)).toEqual(["Foo", "Foo Bars", "Questie mirror"]);
-    await importCatalogue(twice);
+    await importCatalogue([...FILELIST, { ...FILELIST[1], UIName: "Foo Bars again" }]);
     expect((await env.DB.prepare("SELECT name FROM catalogue WHERE id = 7").first<{ name: string }>())?.name).toBe("Foo Bars");
   });
 
   test("SQL literals escape quotes and drop NUL", () => {
     expect(sqlValue("it's")).toBe("'it''s'");
     expect(sqlValue("a\0b")).toBe("'ab'");
-    expect(sqlValue(undefined)).toBe("NULL");
+    expect(sqlValue(null)).toBe("NULL");
     expect(sqlValue(5)).toBe("5");
   });
 });
