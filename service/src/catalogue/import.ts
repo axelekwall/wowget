@@ -187,7 +187,7 @@ export interface StagedImport {
   removed: number;
 }
 
-const STATEMENTS_PER_BATCH = 50;
+export const STATEMENTS_PER_BATCH = 50;
 
 /**
  * Downloads the catalogue, compares it with the live rows and stages the differences under

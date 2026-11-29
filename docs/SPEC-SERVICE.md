@@ -93,7 +93,8 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
   which the Cloudflare Vite plugin 2.0 and the Vitest integration also read. `cf dev`,
   `cf build` and `cf deploy` run Vite through Vite+, with the Worker in workerd; the build
   goes to `.cloudflare/output/`. D1 schema changes are migrations in `service/migrations/`,
-  applied with `cf d1 migrations apply`, which takes the database id from the config.
+  applied by `vp run migrate:local` or `migrate:remote`, which pass the database id from the
+  config to `cf d1 migrations apply`.
 - Hono for routing, Valibot for request validation.
 - Tests are Vitest inside the Workers runtime through `@cloudflare/vitest-plugin` (the
   renamed `@cloudflare/vitest-pool-workers`), against local D1 with the migrations applied.

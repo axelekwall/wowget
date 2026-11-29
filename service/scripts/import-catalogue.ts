@@ -19,6 +19,7 @@ import {
   diffCatalogue,
   downloadCatalogue,
   liveCatalogue,
+  STATEMENTS_PER_BATCH,
   stagingStatements,
   uniqueById,
 } from "../src/catalogue/import.ts";
@@ -69,11 +70,14 @@ console.log(`Changes: ${diff.changed.length} rows to write, ${diff.removed.lengt
 if (!values["dry-run"] && (diff.changed.length || diff.removed.length)) {
   const dir = await mkdtemp(join(tmpdir(), "wowget-catalogue-"));
   try {
-    // The staged rows are megabytes of SQL, too long for a command line.
+    // The staged rows are megabytes of SQL: too long for a command line, and sent in batches
+    // of the size the Workflow uses so that no single request to D1 carries all of them.
     const file = join(dir, "staging.json");
     const statements = stagingStatements(importId, diff, entries.length, importId);
-    await writeFile(file, JSON.stringify(statements.map((sql) => ({ sql }))));
-    run(["--batch", `@${file}`]);
+    for (let i = 0; i < statements.length; i += STATEMENTS_PER_BATCH) {
+      await writeFile(file, JSON.stringify(statements.slice(i, i + STATEMENTS_PER_BATCH).map((sql) => ({ sql }))));
+      run(["--batch", `@${file}`]);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
