@@ -1,6 +1,14 @@
 import { env } from "cloudflare:workers";
 import { beforeEach, describe, expect, test } from "vitest";
-import { applyImport, applySql, CatalogueTooSmallError, sqlValue, stageImport, stagingStatements } from "../src/catalogue/import.ts";
+import {
+  applyImport,
+  applySql,
+  CatalogueTooSmallError,
+  ImportBusyError,
+  sqlValue,
+  stageImport,
+  stagingStatements,
+} from "../src/catalogue/import.ts";
 import { CachedHttp } from "../src/http.ts";
 import { parseRegistry } from "../src/registry.ts";
 import { githubSearchUrl, searchGithub } from "../src/search/github-search.ts";
@@ -179,7 +187,7 @@ describe("catalogue import", () => {
   test("a staged import changes nothing until it is applied, and a newer import abandons it", async () => {
     await importCatalogue(FILELIST);
     const entries = projectCatalog([{ ...FILELIST[1], UIName: "Unfinished" }]);
-    const statements = stagingStatements("unfinished", { changed: entries, removed: [] }, 1, "2026-11-21T00:00:00Z");
+    const statements = stagingStatements("unfinished", { changed: entries, removed: [] }, 1, "2026-11-20T00:00:00Z");
     await env.DB.batch(statements.map((s) => env.DB.prepare(s)));
     expect((await names()).map((r) => r.name)).not.toContain("Unfinished");
 
@@ -189,6 +197,22 @@ describe("catalogue import", () => {
     // Applying an abandoned import does nothing.
     await expect(applyImport(env.DB, "unfinished", "2026-11-21T00:02:00Z")).rejects.toThrow("abandoned");
     expect((await names()).map((r) => r.name)).not.toContain("Unfinished");
+  });
+
+  test("an import waits while another one is still staging, and abandons a stale one", async () => {
+    const entries = projectCatalog(FILELIST);
+    const stage = (id: string, startedAt: string) =>
+      env.DB.batch(stagingStatements(id, { changed: entries, removed: [] }, 3, startedAt).map((s) => env.DB.prepare(s)));
+    await stage("running", "2026-11-21T00:30:00.000Z");
+    await expect(stageImport(env.DB, catalogueFetch(FILELIST), "newer", "2026-11-21T01:00:00.000Z")).rejects.toThrow(ImportBusyError);
+    // The running import still applies.
+    await applyImport(env.DB, "running", "2026-11-21T01:01:00.000Z");
+    expect(await names()).toHaveLength(3);
+
+    await stage("stale", "2026-11-21T00:00:00.000Z");
+    await stageImport(env.DB, catalogueFetch([...FILELIST, { UID: "9", UIName: "New" }]), "later", "2026-11-21T02:00:00.000Z");
+    const status = await env.DB.prepare("SELECT status FROM catalogue_imports WHERE id = 'stale'").first<{ status: string }>();
+    expect(status?.status).toBe("abandoned");
   });
 
   test("a retried import stages again under the same id", async () => {

@@ -132,8 +132,9 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
   single `UPDATE` of the import's status, whose trigger moves them into the catalogue. One
   statement is atomic in SQLite, so the apply stays atomic however many batches staged it.
   The import's ID is the Workflow instance ID; a retried stage step replaces its own earlier
-  attempt, and a newer import abandons an unfinished one. A download with fewer than half the
-  live entries is refused without retrying.
+  attempt. While another import has been staging for less than an hour, a new one fails with
+  a retryable error; an older unfinished import is abandoned. A download with fewer than half
+  the live entries is refused without retrying.
 
 ## API
 

@@ -13,7 +13,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  activeImportSql,
   applySql,
+  checkNotBusy,
   checkSize,
   diffCatalogue,
   downloadCatalogue,
@@ -59,6 +61,8 @@ function query(sql: string): Record<string, unknown>[] {
 }
 
 const started = performance.now();
+const importId = new Date().toISOString();
+checkNotBusy(query(activeImportSql(importId, importId)));
 const entries = values.input
   ? uniqueById(projectCatalog(JSON.parse(await readFile(values.input, "utf8"))))
   : await downloadCatalogue((input, init) => fetch(input, init));
@@ -70,7 +74,6 @@ const diff = diffCatalogue(live, entries);
 console.log(`Changes: ${diff.changed.length} rows to write, ${diff.removed.length} to remove.`);
 
 if (!values["dry-run"] && (diff.changed.length || diff.removed.length)) {
-  const importId = new Date().toISOString();
   const dir = await mkdtemp(join(tmpdir(), "wowget-catalogue-"));
   try {
     const file = join(dir, "staging.sql");

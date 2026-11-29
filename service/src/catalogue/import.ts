@@ -78,6 +78,24 @@ export function diffCatalogue(live: Map<string, string>, nextList: CatalogEntry[
   };
 }
 
+/** An import staging for less than this is still running and is not abandoned. */
+export const ACTIVE_IMPORT_MS = 60 * 60 * 1000;
+
+/** Thrown when another import is still staging; the import should try again later. */
+export class ImportBusyError extends Error {}
+
+/** Another import that started within ACTIVE_IMPORT_MS of `startedAt` and is still staging. */
+export function activeImportSql(importId: string, startedAt: string): string {
+  const cutoff = new Date(Date.parse(startedAt) - ACTIVE_IMPORT_MS).toISOString();
+  return `SELECT id FROM catalogue_imports WHERE status = 'staging' AND id != ${sqlValue(importId)} AND started_at > ${sqlValue(cutoff)} LIMIT 1`;
+}
+
+/** Throws ImportBusyError when `rows` (from activeImportSql) name a running import. */
+export function checkNotBusy(rows: Record<string, unknown>[]): void {
+  const other = rows[0]?.id;
+  if (other !== undefined) throw new ImportBusyError(`Import ${String(other)} is still staging; try again later.`);
+}
+
 /** Thrown when a download is too small to replace the catalogue it would shrink. */
 export class CatalogueTooSmallError extends Error {}
 
@@ -109,7 +127,8 @@ function chunks<T>(items: T[], size: number): T[][] {
 /**
  * Statements that abandon unfinished imports, record this one and stage its rows. They change
  * nothing search reads; applySql does that in one statement. An earlier, unapplied attempt
- * with the same id is replaced, so a retried import can stage again.
+ * with the same id is replaced, so a retried import can stage again. Run activeImportSql first:
+ * these statements abandon every other staging import, including one still running.
  */
 export function stagingStatements(importId: string, diff: CatalogueDiff, entries: number, startedAt: string): string[] {
   const id = sqlValue(importId);
@@ -168,8 +187,10 @@ export async function stageImport(
   importId: string,
   startedAt: string,
 ): Promise<StagedImport | null> {
+  const query: QueryFn = async (sql) => (await db.prepare(sql).all<Record<string, unknown>>()).results;
+  checkNotBusy(await query(activeImportSql(importId, startedAt)));
   const entries = await downloadCatalogue(fetch);
-  const live = await liveCatalogue(async (sql) => (await db.prepare(sql).all<Record<string, unknown>>()).results);
+  const live = await liveCatalogue(query);
   checkSize(live.size, entries.length);
   const diff = diffCatalogue(live, entries);
   if (diff.changed.length === 0 && diff.removed.length === 0) return null;
