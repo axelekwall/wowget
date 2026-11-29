@@ -29,7 +29,11 @@ export default defineConfig({
       build: { command: "cf build", dependsOn: ["registry"], cache: false },
       dev: { command: "cf dev", dependsOn: ["registry"], cache: false },
       deploy: { command: "cf deploy", dependsOn: ["registry"], cache: false },
-      "deploy:check": { command: "cf deploy --prebuilt --dry-run", dependsOn: ["build"], cache: false },
+      "deploy:check": {
+        command: "cf deploy --prebuilt --mode production --dry-run",
+        dependsOn: ["build"],
+        cache: false,
+      },
       "migrate:local": { command: "node scripts/migrate.ts --local", cache: false },
       "migrate:remote": { command: "node scripts/migrate.ts --remote", cache: false },
       "catalogue:import": { command: "node scripts/import-catalogue.ts", cache: false },
