@@ -178,9 +178,6 @@ function Install-Wowget {
         if ($LASTEXITCODE -ne 0) { throw "wowget: the installed wowget does not start; run $bin\wowget.cmd --version to see why." }
         Write-Host "Installed $installed to $root"
         Write-Host 'wowget needs no account, and installing and using it uploads nothing about your addons.'
-        Write-Host 'If you later enroll a device for sync, explicit syncs contribute public addon IDs to the'
-        Write-Host 'catalogue unless you opt out: run this installer with WOWGET_CATALOGUE_CONTRIBUTIONS=off, or'
-        Write-Host 'change the setting in the dashboard.'
     } finally {
         $ProgressPreference = $progress
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

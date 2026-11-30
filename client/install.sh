@@ -161,9 +161,6 @@ fi
 installed=$("$launcher" --version) || fail "the installed wowget does not start; run $launcher --version to see why"
 echo "Installed $installed to $root"
 echo "wowget needs no account, and installing and using it uploads nothing about your addons."
-echo "If you later enroll a device for sync, explicit syncs contribute public addon IDs to the"
-echo "catalogue unless you opt out: run this installer with WOWGET_CATALOGUE_CONTRIBUTIONS=off, or"
-echo "change the setting in the dashboard."
 if [ "${WOWGET_SKIP_PATH:-}" != 1 ]; then
   case ":$PATH:" in
     *":$bin:"*) ;;
