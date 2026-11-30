@@ -550,9 +550,9 @@ CREATE TABLE audit (
    requests on cold batches, including older flavor-compatible builds
    and pinned releases.
 1. Public `/v1/resolve`, `/v1/version` and the release cache. `/v1/registry`
-   serves a JSON registry built from `registry/addons.toml` at deploy time,
-   so the existing registry check, daily update and suggestion workflows keep
-   working unchanged.
+   served a JSON registry built from `registry/addons.toml` at deploy time,
+   so the GitHub registry check, daily update and suggestion workflows kept
+   working until phase 3a.
 2. Public `/v1/search` over the registry and the WoWInterface catalogue. The
    catalogue import runs as a scheduled Workflow.
 

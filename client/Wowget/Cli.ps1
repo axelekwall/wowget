@@ -390,7 +390,7 @@ function Format-WowgetResult {
             if ($Result.url) {
                 $count = @($Result.addons | Where-Object status -EQ 'suggested').Count
                 $what = if ($count -eq 1) { 'the addon' } else { "the $count addons" }
-                $lines += @('', "Submit this issue to suggest $what for the registry; a bot checks them and opens a pull request:", $Result.url)
+                $lines += @('', "Submit this issue to suggest $what for the registry; the maintainer checks them and adds the ones that install:", $Result.url)
             } else {
                 $lines += @('', 'Nothing to suggest.')
             }
