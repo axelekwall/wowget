@@ -37,10 +37,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+      # Installs Vite+, Node 26 and the pnpm version in service/package.json, then runs `vp install`.
+      - uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          bun-version: 1.4.4
-      - run: bun install --frozen-lockfile
+          working-directory: service
+          node-version: "26"
+          cache: true
+          run-install: |
+            args: ["--frozen-lockfile"]
       - name: Read the issue
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,11 +53,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/body.md"
       - name: Check the suggested addons
+        working-directory: service
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          bun scripts/suggest-registry.ts --body "$RUNNER_TEMP/body.md" --report "$RUNNER_TEMP/out/report.md"
-          cp registry/addons.toml "$RUNNER_TEMP/out/addons.toml"
+          node scripts/suggest-registry.ts --body "$RUNNER_TEMP/body.md" --report "$RUNNER_TEMP/out/report.md"
+          cp ../registry/addons.toml "$RUNNER_TEMP/out/addons.toml"
       - uses: actions/upload-artifact@v4
         with:
           name: registry-suggestion
