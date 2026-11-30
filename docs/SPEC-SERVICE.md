@@ -90,7 +90,7 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 - Node 26 and pnpm in `service/`, a pnpm project of its own. The registry check and the
   suggestion check (`scripts/check-registry.ts`, `scripts/suggest-registry.ts`) live here too
   and reuse the service's sources; their zip and TOC inspection in `src/registry-check/` runs
-  in memory, so the scheduled checks of phase 3 can run it in a Workflow.
+  in memory, so the scheduled checks of phase 3a can run it in a Workflow.
 - Vite+ (`vp`) is the service toolchain, configured in `service/vite.config.ts`: `vp check`
   checks formatting (Oxfmt), lints (Oxlint, type-aware) and type checks, `vp test` runs
   Vitest. The `vp run` tasks (`check`, `test`, `build`, `dev`, `deploy`) generate the
@@ -126,9 +126,9 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 - **Registry `version`** is the first 16 hex digits of a SHA-256 of the registry content,
   not an increasing integer, and `updatedAt` is `null`. A counter needs stored state, which
-  arrives with the D1 registry in phase 3. The `ETag` is the same hash.
+  arrives with the D1 registry in phase 3a. The `ETag` is the same hash.
 - **`/v1/version`** reads its body from a one-row D1 table (`app_version`), since the admin
-  API that writes it is phase 3. Until a row exists it answers `404 not_found`.
+  API that writes it is phase 3a. Until a row exists it answers `404 not_found`.
 - **Resolve results** also carry `defaultName` (the WoWInterface name `add` uses when none is
   given) and `note` (why an older release was chosen), both `null` when absent. Item error
   codes are `bad_request`, `source`, `flavor`, `upstream` and `internal`.
@@ -412,9 +412,11 @@ addressable. A shared cross-device profile is outside the first version.
 
 ## Registry and suggestions
 
-From phase 3 the registry lives in D1. `registry/addons.toml` is removed from
-the repository then, after one import. Until phase 3 the file stays the source
-of truth (see "Phases").
+From phase 3a the registry lives in D1. `registry/addons.toml` is removed from
+the repository then, after one import. Until then the file stays the source
+of truth (see "Phases"). Registry changes are recorded only in the private
+audit table; a public change history is left for phase 3b, with the public
+web catalogue.
 
 Tables (sketch):
 
@@ -431,6 +433,10 @@ CREATE TABLE suggestions (
   check_result TEXT, created_at TEXT NOT NULL, decided_at TEXT
 );
 CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- version, updated_at
+CREATE TABLE audit (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL,
+  action TEXT NOT NULL, entry TEXT, detail TEXT
+);
 ```
 
 - **Checks** (`flavors`, `folders`, `disabled`): a scheduled Workflow starts
@@ -558,10 +564,21 @@ Phases 0 to 2 are the service side of the vertical slice (see
 SPEC-POWERSHELL.md, "Phases"): no accounts, admin interface, suggestion
 queue or web pages yet.
 
-3. Move the registry into D1 and add the private admin interface, the
-   suggestion queue, the public web catalogue and scheduled verification
-   as Workflows. Retire the legacy registry and
-   suggestion workflows.
+3. Phase 3 is split around the 1.0 release (decided 2026-11-30):
+   - **3a, before 1.0.** Move the registry into D1 with one import and
+     remove `registry/addons.toml`. Add the private admin interface with
+     the Registry pages, the audit table and `/admin/api/version`, which the
+     release workflow calls so `/v1/version` answers. Run the registry checks
+     as a scheduled Workflow, with their results on the admin pages. The
+     GitHub registry check, daily update and suggestion workflows retire
+     with the TOML file; until the suggestion queue exists, suggestion
+     issues are added by hand in the admin pages. The registry is edited
+     only in the admin pages; there is no separate admin JSON API beyond
+     `/admin/api/version`.
+   - **3b, after 1.0.** The suggestion queue (`POST /v1/suggestions`, its
+     check Workflow and admin page); the
+     Service page; the public web catalogue, and with it the option of a
+     public registry change history.
 4. Prototype Better Auth signup, sessions and device approval on
    Workers with D1. Then add the optional dashboard and sync for
    independent devices. Add discovery with a separate opt-out and batch
