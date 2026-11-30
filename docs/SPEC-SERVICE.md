@@ -528,7 +528,8 @@ CREATE TABLE audit (
   2. A Cloudflare API token for the account with Workers Scripts edit, D1
      edit, and Workers Routes edit on the zone of the custom domain (Workers
      Custom Domains create its DNS record and certificate). It goes into the
-     GitHub secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+     GitHub secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The account id is also
+     `accountId` in `cloudflare.config.ts`, so local commands pick the account themselves.
   3. The first deployment, from `service/` with `cf auth login` or that token:
      `vp run migrate:remote`, then `vp run deploy`. Later pushes to `main`
      deploy by themselves.
