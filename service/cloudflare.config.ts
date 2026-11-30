@@ -1,6 +1,9 @@
 import { bindings, defineConfig, exports } from "cf/config";
 
 export default defineConfig({
+  // The account wowget deploys to, so that a login with access to several accounts needs no
+  // CLOUDFLARE_ACCOUNT_ID. An id, not a secret.
+  accountId: "dc81c09d23d92dc2320122dd5ef64c08",
   worker: {
     name: "wowget",
     compatibilityDate: "2026-11-10",
