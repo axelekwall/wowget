@@ -162,7 +162,7 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 All endpoints are under `/v1`, take and return JSON (`application/json`,
 UTF-8), and send `Cache-Control` where noted. Errors are
 `{ "error": { "code": "<code>", "message": "<text>" } }` with a 4xx or 5xx
-status. Codes: `bad_request`, `not_found`, `conflict`, `too_large`,
+status. Codes: `bad_request`, `forbidden` (admin only), `not_found`, `conflict`, `too_large`,
 `rate_limited` (with `Retry-After`), `upstream` (a source failed), `internal`.
 
 Every CLI request carries `User-Agent: wowget/<version> (<os>-<arch>)`.

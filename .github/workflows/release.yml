@@ -188,3 +188,30 @@ jobs:
             "wowget-$version.zip" "wowget-$version.zip.sha256" "wowget-$version.zip.sig" \
             install.ps1 install.sh uninstall.ps1 uninstall.sh \
             $where --title "$TAG" --generate-notes $prerelease
+      # /v1/version announces stable releases only. Without the Access service token secrets the
+      # release still ships; the service keeps announcing the previous version.
+      - name: Announce the release to the service
+        if: ${{ !contains(env.TAG, '-') }}
+        env:
+          ACCESS_CLIENT_ID: ${{ secrets.ACCESS_CLIENT_ID }}
+          ACCESS_CLIENT_SECRET: ${{ secrets.ACCESS_CLIENT_SECRET }}
+          BASE: https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}
+        run: |
+          if [ -z "$ACCESS_CLIENT_ID" ] || [ -z "$ACCESS_CLIENT_SECRET" ]; then
+            echo "::warning::ACCESS_CLIENT_ID or ACCESS_CLIENT_SECRET is not set; /v1/version is not updated."
+            exit 0
+          fi
+          version="${TAG#v}"
+          cd release
+          sha256=$(cut -d' ' -f1 "wowget-$version.zip.sha256")
+          unzip -p "wowget-$version.zip" runtime.json > runtime.json
+          jq -n --arg version "$version" --arg base "$BASE" --arg sha256 "$sha256" --slurpfile runtime runtime.json '{
+            app: { version: $version, url: "\($base)/wowget-\($version).zip", sha256: $sha256 },
+            runtime: $runtime[0],
+            installers: { ps1: "\($base)/install.ps1", sh: "\($base)/install.sh" }
+          }' > version.json
+          curl -fsS --retry 3 -X POST https://wowget.axelekwall.se/admin/api/version \
+            -H "CF-Access-Client-Id: $ACCESS_CLIENT_ID" \
+            -H "CF-Access-Client-Secret: $ACCESS_CLIENT_SECRET" \
+            -H "Content-Type: application/json" \
+            --data-binary @version.json

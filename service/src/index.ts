@@ -1,5 +1,7 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
+import { adminApp } from "./admin/routes.tsx";
 import { apiError } from "./api-error.ts";
 import type { Env } from "./env.ts";
 import { isFlavor, type Flavor } from "./flavor.ts";
@@ -143,8 +145,12 @@ export function createApp(options: AppOptions = {}) {
     },
   );
 
+  app.route("/admin", adminApp({ fetch: upstreamFetch, now: options.now ?? Date.now }));
+
   app.notFound((c) => apiError(c, 404, "not_found", "No such endpoint."));
   app.onError((err, c) => {
+    // Thrown by middleware such as the admin pages' origin check, with the response to send.
+    if (err instanceof HTTPException) return err.getResponse();
     console.error("request failed", err);
     return apiError(c, 500, "internal", "The service failed to handle the request.");
   });

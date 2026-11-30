@@ -14,7 +14,9 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": true,
     "isolatedModules": true,
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "hono/jsx"
   },
   "include": ["src", "test", "scripts", "vite.config.ts", "cloudflare.config.ts"]
 }

@@ -10,4 +10,8 @@ export interface Env {
   GITHUB_TOKEN?: string;
   /** Salt for the daily IP hash that keys rate limits. */
   IP_HASH_SALT?: string;
+  /** The Cloudflare Access team domain, https://<team>.cloudflareaccess.com; /admin is refused without it. */
+  ACCESS_TEAM_DOMAIN?: string;
+  /** The audience tag of the Access application on /admin; /admin is refused without it. */
+  ACCESS_AUD?: string;
 }

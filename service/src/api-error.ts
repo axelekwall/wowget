@@ -3,6 +3,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 export type ApiErrorCode =
   | "bad_request"
+  | "forbidden"
   | "not_found"
   | "conflict"
   | "too_large"
