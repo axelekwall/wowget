@@ -71,11 +71,11 @@ launchers/            wowget.cmd and wowget.sh, which the installers copy
 LICENSE, THIRD-PARTY-NOTICES.txt
 ```
 
-`client/build-release.ps1 -Version <v>` builds the zip, its `.sha256` and
-`.sig`, and the installers with the public key filled in. `registry.json` is
-the service's `/v1/registry` response passed with `-RegistryJson`, or else
-built from `registry/addons.toml` in the same document shape (its `version` a
-content hash, as the service's is). The launchers ship in the verified zip so
+`client/build-release.ps1 -Version <v> -RegistryJson <file>` builds the zip,
+its `.sha256` and `.sig`, and the installers with the public key filled in.
+`registry.json` is the file passed, a `/v1/registry` document; the release
+workflow builds it from `registry/addons.toml` with the service's
+`scripts/build-registry.ts`, which makes the document the service serves. The launchers ship in the verified zip so
 that the installers stay small and carry no copy of them.
 
 The release also publishes `wowget-<version>.zip.sha256`,
