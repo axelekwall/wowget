@@ -215,7 +215,8 @@ and the admin page only.
 
 ### `POST /v1/resolve`
 
-Request, with a provisional cap of 20 items. Set the cap in phase 0 from
+Request, with a provisional cap of 20 items and 64 KiB, counted in bytes as the
+body is read, with or without `Content-Length`; more answers 413 `too_large`. Set the item cap in phase 0 from
 cold-cache measurements. The current resolver can page through releases
 and fetch multiple candidate metadata files for a flavor. Budget for that
 behavior and older pins before promising a batch size:
@@ -477,8 +478,8 @@ CREATE TABLE audit (
 - `/admin/api/version` takes a separate release key, the Worker secret
   `RELEASE_KEY`, as `Authorization: Bearer <key>`, so the CI secret cannot
   edit the registry. While it is unset the API is refused. Form posts also
-  need a same-origin `Origin` header, and admin responses are
-  `Cache-Control: no-store`.
+  need a same-origin `Origin` header, admin request bodies are capped at
+  64 KiB, and admin responses are `Cache-Control: no-store`.
 - Pages:
   - **Suggestions** (3b): the queue with count, source, proposed name, note,
     check result per flavor; accept (with an editable name and description),

@@ -215,3 +215,10 @@ describe("POST /admin/api/version", () => {
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe("bad_request");
   });
 });
+
+describe("admin request size", () => {
+  test("refuses a sign-in body over the cap", async () => {
+    const res = await signIn("k".repeat(65 * 1024), "192.0.2.10");
+    expect(res.status).toBe(413);
+  });
+});
