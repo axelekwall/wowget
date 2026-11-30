@@ -79,7 +79,8 @@ workflow builds it from `registry/addons.toml` with the service's
 that the installers stay small and carry no copy of them.
 
 The release also publishes `wowget-<version>.zip.sha256`,
-`wowget-<version>.zip.sig`, `install.ps1` and `install.sh`. Nothing is
+`wowget-<version>.zip.sig`, `install.ps1`, `install.sh`, `uninstall.ps1` and
+`uninstall.sh`. Nothing is
 compiled and there is one artifact for every platform.
 
 `runtime.json` inside the zip is the only place the runtime version and its
@@ -224,6 +225,31 @@ Implementation notes:
   and checks that a tampered zip is refused. On Windows it runs `install.ps1`
   in Windows PowerShell 5.1, as `irm | iex` does.
 
+### Uninstallers
+
+`uninstall.ps1` and `uninstall.sh`, published with each release and run the
+same way as the installers, remove this client and the Bun client:
+
+- the launcher, `app/`, `runtime/`, `current` and `previous` (only from a root
+  that holds `current`), unfinished `.install-*` directories, and the install
+  root and `bin` when they are left empty; on Windows the `<root>\bin` user
+  PATH entry, and the Bun client's PATH entry for a `WOWGET_INSTALL_DIR` that
+  holds `wowget.exe`;
+- the Bun client's binary: `wowget.exe`, `wowget.exe.old` and
+  `.wowget.exe.new-*` in `<root>\bin` or `<root>` on Windows, and a Mach-O or
+  ELF `~/.local/bin/wowget` or `<root>/wowget` on macOS and Linux;
+- the state and cache directories of both clients (the Bun client's
+  `state.db` with them; on Windows it sits in `%LOCALAPPDATA%\wowget`).
+  A directory from `WOWGET_STATE_DIR` or `WOWGET_CACHE_DIR` is deleted only
+  when it is the default or is named `wowget`, so a variable naming a shared
+  directory never empties it;
+- the manifest (`wowget.json` and `wowget.toml`, or `WOWGET_MANIFEST`) only
+  with `WOWGET_REMOVE_MANIFEST=1`. A symlinked manifest loses only the link.
+
+Installed addons and their markers stay. The uninstallers read the same
+environment variables as the client and install scripts. The smoke test and
+the release workflow run them after installing.
+
 ### Self-update
 
 `wowget self-update [--check] [--force]`:
@@ -296,7 +322,8 @@ client/
   runtime.json                   pinned runtime version, URLs and SHA-256 per platform
   tests/                         Pester 5 tests, mirroring the module; run.ps1 runs them
                                  (and PSScriptAnalyzer with -Lint)
-  install.ps1, install.sh
+  install.ps1, install.sh        the installers
+  uninstall.ps1, uninstall.sh    the uninstallers, for this client and the Bun client
   launchers/                     wowget.cmd and wowget.sh
   build-release.ps1              builds the release zip, checksum, signature and installers
   release-public-key.txt         the release public key

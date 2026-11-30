@@ -66,7 +66,8 @@ it signs with a throwaway key and publishes nothing.
 
 ```
 client/        the PowerShell client (docs/SPEC-POWERSHELL.md, "Code layout"): the Wowget
-               module, wowget.ps1, Pester tests, installers, launchers and build-release.ps1
+               module, wowget.ps1, Pester tests, installers and uninstallers, launchers and
+               build-release.ps1
 service/       the Cloudflare Worker (Hono, D1, cf CLI) of docs/SPEC-SERVICE.md; its own pnpm
                and Vite+ project with src/, test/ (Vitest), migrations/ and scripts/
 registry/      addons.toml, the curated registry the service serves and search reads

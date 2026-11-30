@@ -22,6 +22,8 @@ on:
       - "client/build-release.ps1"
       - "client/install.ps1"
       - "client/install.sh"
+      - "client/uninstall.ps1"
+      - "client/uninstall.sh"
       - "client/launchers/**"
       - "client/release-public-key.txt"
       - "client/runtime.json"
@@ -88,8 +90,9 @@ jobs:
           retention-days: 7
 
   # Installs the built release with the built installers, the way users do, with the runtime
-  # downloaded from Microsoft. The release files come from the build artifact, so nothing broken is
-  # ever published as the latest release, which the installers and self-update follow.
+  # downloaded from Microsoft, then removes it with the built uninstallers. The release files come
+  # from the build artifact, so nothing broken is ever published as the latest release, which the
+  # installers and self-update follow.
   verify:
     needs: build
     strategy:
@@ -131,6 +134,13 @@ jobs:
           echo "$out"
           test "$out" = "wowget $VERSION"
           "$HOME/.local/bin/wowget" --help > /dev/null
+      - name: uninstall.sh
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          sh release/uninstall.sh
+          test ! -e "$HOME/.local/bin/wowget"
+          test ! -e "$WOWGET_INSTALL_DIR"
       # Users run install.ps1 through "irm | iex" in Windows PowerShell 5.1.
       - name: install.ps1
         if: runner.os == 'Windows'
@@ -145,6 +155,13 @@ jobs:
           if ("$out".Trim() -ne "wowget $env:VERSION") { throw "expected 'wowget $env:VERSION', got '$out'" }
           & cmd.exe /d /c $launcher --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'wowget --help failed' }
+      - name: uninstall.ps1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-Content -Raw -LiteralPath release\uninstall.ps1 | Invoke-Expression
+          if (Test-Path -LiteralPath $env:WOWGET_INSTALL_DIR) { throw "$env:WOWGET_INSTALL_DIR is still there" }
 
   publish:
     needs: verify
@@ -171,5 +188,6 @@ jobs:
           if [ -n "$NEW_TAG" ]; then where="--target $GITHUB_SHA"; fi
           cd release
           gh release create "$TAG" \
-            "wowget-$version.zip" "wowget-$version.zip.sha256" "wowget-$version.zip.sig" install.ps1 install.sh \
+            "wowget-$version.zip" "wowget-$version.zip.sha256" "wowget-$version.zip.sig" \
+            install.ps1 install.sh uninstall.ps1 uninstall.sh \
             $where --title "$TAG" --generate-notes $prerelease
