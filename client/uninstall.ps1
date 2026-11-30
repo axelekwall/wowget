@@ -98,9 +98,10 @@ function Uninstall-Wowget {
     if ($isRoot) {
         $done = $true
         foreach ($item in 'app', 'runtime', 'previous') { if (-not (Remove-WowgetPath (Join-Path $root $item))) { $done = $false } }
-        Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -like '.install-*' -or $_.Name -like '.update-*' } |
-            ForEach-Object { [void](Remove-WowgetPath $_.FullName) }
-        # Last, and only when the rest went, so that the next run still recognises the install root.
+        foreach ($tmp in @(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.Name -like '.install-*' -or $_.Name -like '.update-*' })) {
+            if (-not (Remove-WowgetPath $tmp.FullName)) { $done = $false }
+        }
+        # Last, and only when everything else went, so that the next run still recognises the install root.
         if ($done) { [void](Remove-WowgetPath (Join-Path $root 'current')) }
     }
     if ($owned) { Remove-WowgetEmptyDir $bin }
