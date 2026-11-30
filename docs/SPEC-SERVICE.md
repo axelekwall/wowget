@@ -498,7 +498,7 @@ CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- versi
   | IP-hash salt | Worker | rate-limit keys |
   | Access service token (client id and secret) | GitHub Actions | release publication calling `/admin/api/version` |
   | Cloudflare API token, Workers Scripts and D1 edit | GitHub Actions | deploying the service and applying D1 migrations |
-  | Release signing key (ECDSA P-256 private key) | GitHub Actions, release job only | signing release zips |
+  | Release signing key (ECDSA P-256 private key), `WOWGET_SIGNING_KEY` | GitHub Actions, release build job only | signing release zips |
   | Better Auth secret | Worker | signing and encrypting dashboard sessions and auth tokens |
 
   The passkey relying-party ID and allowed origins are Worker configuration,

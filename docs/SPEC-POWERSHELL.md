@@ -93,7 +93,18 @@ push code to clients:
 
 - The release workflow signs the zip's SHA-256 with an ECDSA P-256 key
   (`ECDsa.SignHash`, DER encoding of the signature in `.sig`). The private key
-  is a GitHub Actions secret used only by the release job.
+  is the GitHub Actions secret `WOWGET_SIGNING_KEY` (PKCS#8 PEM), used only by
+  the release workflow's build job. `release-on-merge.yml` passes it to
+  `release.yml` explicitly. To create the pair:
+  `openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out key.pem`
+  for the secret, and
+  `openssl pkey -in key.pem -pubout -outform DER | base64` (on one line) for
+  `client/release-public-key.txt`.
+- `release.yml` builds the release, installs it from the build artifact with
+  the built installers on Windows (in Windows PowerShell 5.1), macOS and
+  Linux, and only then creates the GitHub release, so a release that does not
+  install never becomes the latest one. On a pull request that changes the
+  release it builds with a throwaway key and publishes nothing.
 - The public key is defined once, in `client/release-public-key.txt` (base64
   SubjectPublicKeyInfo). The build script copies it into the zip, where the
   module reads it from the app directory, and fills it into both installers.

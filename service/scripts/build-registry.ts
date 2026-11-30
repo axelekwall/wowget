@@ -1,8 +1,10 @@
 /**
  * Turns registry/addons.toml into src/generated/registry.ts, which /v1/registry serves.
  *
- *   node scripts/build-registry.ts [--file <path>]
+ *   node scripts/build-registry.ts [--file <path>] [--json <path>]
  *
+ * --json also writes the /v1/registry document to a file, the registry.json the client's
+ * release zip ships as its offline snapshot.
  * Validates strictly, like the registry check script, and exits 1 on any problem, so a broken
  * registry never reaches a deployment.
  */
@@ -14,7 +16,7 @@ import { parse } from "smol-toml";
 import { parseRegistry, registryDocument } from "../src/registry.ts";
 
 const root = join(import.meta.dirname, "..");
-const { values } = parseArgs({ options: { file: { type: "string" } } });
+const { values } = parseArgs({ options: { file: { type: "string" }, json: { type: "string" } } });
 const file = values.file ?? join(root, "..", "registry", "addons.toml");
 const out = join(root, "src", "generated", "registry.ts");
 
@@ -37,4 +39,5 @@ export const registry: RegistryDocument = JSON.parse(registryJson);
 `;
 await mkdir(dirname(out), { recursive: true });
 await writeFile(out, text);
+if (values.json) await writeFile(values.json, `${JSON.stringify(doc)}\n`);
 console.log(`Wrote ${entries.length} registry entries (version ${doc.version}).`);
