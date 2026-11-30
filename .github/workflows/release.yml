@@ -27,7 +27,6 @@ on:
       - "client/launchers/**"
       - "client/release-public-key.txt"
       - "client/runtime.json"
-      - "service/scripts/build-registry.ts"
 
 permissions:
   contents: read
@@ -55,18 +54,16 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/pwsh"
           chmod +x "$RUNNER_TEMP/pwsh/pwsh"
           echo "PWSH=$RUNNER_TEMP/pwsh/pwsh" >> "$GITHUB_ENV"
-      # Installs Vite+, Node 26 and the pnpm version in service/package.json, then runs `vp install`.
-      - uses: voidzero-dev/setup-vp@v1.22.0
-        with:
-          working-directory: service
-          node-version: "26"
-          cache: true
-          run-install: |
-            args: ["--frozen-lockfile"]
-      # The registry snapshot in the zip: the document the service serves, from registry/addons.toml.
-      - name: Build the registry snapshot
-        working-directory: service
-        run: node scripts/build-registry.ts --json "$RUNNER_TEMP/registry.json"
+      # The registry snapshot in the zip: what the service serves at release time. A pull request
+      # uses the client tests' small registry, so it does not depend on the deployed service.
+      - name: Fetch the registry snapshot
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            cp client/tests/registry.json "$RUNNER_TEMP/registry.json"
+          else
+            curl -fsS --retry 3 -o "$RUNNER_TEMP/registry.json" https://wowget.axelekwall.se/v1/registry
+          fi
+          jq -e '.addons | length > 0' "$RUNNER_TEMP/registry.json" > /dev/null
       - name: Make a throwaway signing key
         if: github.event_name == 'pull_request'
         run: |

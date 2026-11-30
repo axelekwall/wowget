@@ -39,15 +39,11 @@ vp run dev               cf dev: the Worker in workerd through the Cloudflare Vi
 vp check --fix           format and apply lint fixes
 vp run migrate:local     apply migrations/ to the local D1 database (migrate:remote: Cloudflare's)
 vp run catalogue:import --local   load the WoWInterface catalogue into the local D1
-node scripts/check-registry.ts    check registry/addons.toml against the live sources
 
 repository scripts, from the root (plain Node 26, no dependencies):
 node --test "scripts/*.test.ts"   their tests
 node scripts/pr-reviews.ts        Codex review status and unresolved review threads (see Pull requests)
 ```
-
-Use `vp run <task>`, not the bare built-ins (`vp check`, `vp test`): the tasks in
-`service/vite.config.ts` generate `src/generated/registry.ts` first.
 
 PowerShell 7.6 for `client/`; Windows PowerShell 5.1 only runs `client/install.ps1`. Node, pnpm
 and Vite+ for `service/`, plain Node for `scripts/`. No Bun, npm, npx or yarn. CI pins
@@ -56,10 +52,10 @@ use the same versions.
 
 CI: `client-ci.yml` runs Pester, PSScriptAnalyzer and the installer smoke test on Linux,
 Windows and macOS when `client/` changes. `service-ci.yml` runs the service's check, tests and
-deploy dry run when `service/` or the registry changes, and on `main` applies the D1 migrations
+deploy dry run when `service/` changes, and on `main` applies the D1 migrations
 and deploys to wowget.axelekwall.se. `scripts-ci.yml` tests `scripts/`.
-`registry.yml` checks registry changes and updates the registry daily, `registry-suggest.yml`
-turns suggestion issues into pull requests, and `pr-title.yml` lints every PR title.
+`pr-title.yml` lints every PR title. The addon registry lives in the service's D1 database;
+suggestion issues are added there by hand until the suggestion queue exists.
 `release.yml` builds the release with `client/build-release.ps1`, installs it with the built
 installers on all three platforms, then publishes it; on a pull request that changes the release
 it signs with a throwaway key and publishes nothing.
@@ -72,7 +68,6 @@ client/        the PowerShell client (docs/SPEC-POWERSHELL.md, "Code layout"): t
                build-release.ps1
 service/       the Cloudflare Worker (Hono, D1, cf CLI) of docs/SPEC-SERVICE.md; its own pnpm
                and Vite+ project with src/, test/ (Vitest), migrations/ and scripts/
-registry/      addons.toml, the curated registry the service serves and search reads
 scripts/       release versioning, PR title lint and review status, on plain Node
 install.sh, install.ps1   forward older install instructions to the release installers
 ```

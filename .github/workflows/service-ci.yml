@@ -5,13 +5,10 @@ on:
     branches: [main]
     paths:
       - "service/**"
-      # The service builds its /v1/registry response from this file and fails on an invalid one.
-      - "registry/addons.toml"
       - ".github/workflows/service-ci.yml"
   pull_request:
     paths:
       - "service/**"
-      - "registry/addons.toml"
       - ".github/workflows/service-ci.yml"
 
 permissions:

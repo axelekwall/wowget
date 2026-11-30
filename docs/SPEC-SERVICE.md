@@ -87,10 +87,9 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 ## Stack
 
-- Node 26 and pnpm in `service/`, a pnpm project of its own. The registry check and the
-  suggestion check (`scripts/check-registry.ts`, `scripts/suggest-registry.ts`) live here too
-  and reuse the service's sources; their zip and TOC inspection in `src/registry-check/` runs
-  in memory, so the scheduled checks of phase 3a can run it in a Workflow.
+- Node 26 and pnpm in `service/`, a pnpm project of its own. The registry check in
+  `src/registry-check/` reuses the service's sources and inspects zips and TOC files in
+  memory, so the scheduled checks of phase 3a run it in a Workflow.
 - Vite+ (`vp`) is the service toolchain, configured in `service/vite.config.ts`: `vp check`
   checks formatting (Oxfmt), lints (Oxlint, type-aware) and type checks, `vp test` runs
   Vitest. The `vp run` tasks (`check`, `test`, `build`, `dev`, `deploy`) generate the
@@ -107,8 +106,9 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 - Tests are Vitest inside the Workers runtime through `@cloudflare/vitest-plugin` (the
   renamed `@cloudflare/vitest-pool-workers`), against local D1 with the migrations applied.
   The source code takes an injected `fetch`, so tests never reach the network.
-- `/v1/registry` is generated at build time: `scripts/build-registry.ts` validates
-  `registry/addons.toml` strictly (with `smol-toml`) and writes a module the Worker imports.
+- `/v1/registry` and search read the registry from D1 (`registry_addons`,
+  `registry_meta`). Migration `0003_registry_import.sql` imported it once from the former
+  `registry/addons.toml`.
 - Catalogue search uses an FTS5 table with the trigram tokenizer over a normalised
   name-and-folders column, so `LIKE '%word%'` uses the index for words of three or more
   characters. Ranking runs in the Worker on the matching rows.
@@ -124,9 +124,6 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 ### Deviations in phases 0 to 2
 
-- **Registry `version`** is the first 16 hex digits of a SHA-256 of the registry content,
-  not an increasing integer, and `updatedAt` is `null`. A counter needs stored state, which
-  arrives with the D1 registry in phase 3a. The `ETag` is the same hash.
 - **`/v1/version`** reads its body from a one-row D1 table (`app_version`), since the admin
   API that writes it is phase 3a. Until a row exists it answers `404 not_found`.
 - **Resolve results** also carry `defaultName` (the WoWInterface name `add` uses when none is
@@ -210,11 +207,11 @@ and the admin page only.
 }
 ```
 
-- Same fields and meaning as `registry/addons.toml` in SPEC-SEARCH.md.
+- Same fields and meaning as the registry entries in SPEC-SEARCH.md.
   `version` increases on every change.
 - `ETag` from `version`; `If-None-Match` answers 304.
-- The release workflow saves this response as `registry.json` in the release
-  zip, the client's offline fallback.
+- The release workflow fetches this response and saves it as `registry.json`
+  in the release zip, the client's offline fallback.
 
 ### `POST /v1/resolve`
 
@@ -490,8 +487,7 @@ CREATE TABLE audit (
   Worker and its server-rendered public catalogue, account dashboard and
   admin pages.
 - Path filters: the client release workflow runs on changes under `client/`;
-  `service-ci.yml` deploys `service/` on pushes to `main` that change it or
-  `registry/addons.toml`, with a Cloudflare API token from a GitHub secret. Commit types
+  `service-ci.yml` deploys `service/` on pushes to `main` that change it, with a Cloudflare API token from a GitHub secret. Commit types
   stay as AGENTS.md describes; a service-only change uses `feat(service)` or
   `fix(service)` and does not cut a client release (the release workflow
   checks the paths).

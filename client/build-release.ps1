@@ -9,8 +9,8 @@
 #
 # The signing key is a PKCS#8 PEM file (-SigningKeyPath) or the PEM text in WOWGET_SIGNING_KEY. It
 # must belong to the public key in release-public-key.txt (or -PublicKeyPath), the one place that key
-# is defined. registry.json is -RegistryJson, a /v1/registry document; the release workflow builds it
-# from registry/addons.toml with the service's scripts/build-registry.ts.
+# is defined. registry.json is -RegistryJson, a /v1/registry document; the release workflow fetches
+# it from the service.
 param(
     [Parameter(Mandatory)][string]$Version,
     [string]$OutDir = ([System.IO.Path]::Combine($PSScriptRoot, '..', 'dist', 'client')),
