@@ -16,6 +16,10 @@ on:
     secrets:
       WOWGET_SIGNING_KEY:
         required: true
+      ACCESS_CLIENT_ID:
+        required: false
+      ACCESS_CLIENT_SECRET:
+        required: false
   pull_request:
     paths:
       - ".github/workflows/release.yml"

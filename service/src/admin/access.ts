@@ -1,4 +1,5 @@
 import { verifyWithJwks } from "hono/jwt";
+import { decodeHeader } from "hono/utils/jwt/jwt";
 import type { HonoJsonWebKey } from "hono/utils/jwt/jws";
 import type { FetchFn } from "../http.ts";
 
@@ -48,12 +49,10 @@ export async function verifyAccessToken(
     });
   let payload: Awaited<ReturnType<typeof verifyWithJwks>>;
   try {
-    try {
-      payload = await verify(false);
-    } catch {
-      // Access rotates its keys; a token signed by a key not cached yet needs a fresh set.
-      payload = await verify(true);
-    }
+    const { kid } = decodeHeader(token);
+    const cached = keyCache.get(config.teamDomain)?.keys ?? [];
+    // Access rotates its keys; only a token signed by a key not cached yet needs a fresh set.
+    payload = await verify(kid !== undefined && cached.length > 0 && !cached.some((k) => k.kid === kid));
   } catch {
     return undefined;
   }

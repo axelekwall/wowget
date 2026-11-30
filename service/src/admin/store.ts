@@ -120,6 +120,9 @@ export async function applyChange(db: D1Database, change: Change, actor: string,
   }
 
   if (next) {
+    const others0 = entries.filter((e) => e.id !== target?.id);
+    const clash = others0.find((e) => e.source.toLowerCase() === next!.source.toLowerCase());
+    if (clash) return { ok: false, problems: [`source "${next.source}" is already used by ${clash.name}`] };
     const others = entries.filter((e) => e.id !== target?.id);
     const { problems } = parseRegistry({ addon: [...others, next].map(toRaw) }, { strict: true });
     if (problems.length)
@@ -133,15 +136,13 @@ export async function applyChange(db: D1Database, change: Change, actor: string,
   switch (change.action) {
     case "add": {
       const rank = change.input.rank ?? Math.max(0, ...entries.map((e) => e.rank)) + 1;
-      id = Math.max(0, ...entries.map((e) => e.id)) + 1;
       statements.push(
         db
           .prepare(
-            `INSERT INTO registry_addons (id, name, source, aliases, flavors, folders, description, rank, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO registry_addons (name, source, aliases, flavors, folders, description, rank, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
           )
           .bind(
-            id,
             next!.name,
             next!.source,
             JSON.stringify(next!.aliases),
@@ -157,6 +158,9 @@ export async function applyChange(db: D1Database, change: Change, actor: string,
     }
     case "edit": {
       const rank = change.input.rank ?? target!.rank;
+      if (JSON.stringify({ ...toRaw(next!), rank }) === JSON.stringify({ ...toRaw(target!), rank: target!.rank })) {
+        return { ok: true, id };
+      }
       statements.push(
         db
           .prepare(
@@ -195,7 +199,8 @@ export async function applyChange(db: D1Database, change: Change, actor: string,
   }
   statements.push(...bumpVersion(db, at));
   statements.push(audit(db, at, actor, change.action, entryName, detail));
-  await db.batch(statements);
+  const results = await db.batch<{ id: number }>(statements);
+  if (change.action === "add") id = results[0]!.results[0]!.id;
   return { ok: true, id };
 }
 

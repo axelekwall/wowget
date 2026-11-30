@@ -534,7 +534,7 @@ CREATE TABLE audit (
      (`https://<team>.cloudflareaccess.com`) go into the Worker variables
      `ACCESS_AUD` and `ACCESS_TEAM_DOMAIN` (same command as the secrets), and
      the service token's client ID and secret into the GitHub secrets
-     `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`. Without the GitHub
+     `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET` (release-on-merge passes them to the release workflow). Without the GitHub
      secrets the release workflow skips the version announcement with a
      warning.
 

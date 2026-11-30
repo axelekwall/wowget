@@ -144,6 +144,21 @@ describe("admin registry", () => {
     expect((await registryVersion()).doc.version).toBe(before.doc.version);
   });
 
+  test("rejects a source another entry uses, in any case", async () => {
+    const res = await postForm(
+      "/admin/registry",
+      [
+        ["name", "Copy"],
+        ["source", "github:questie/questie"],
+        ["flavors", "mainline"],
+        ["folders", "Copy"],
+      ],
+      await user(),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("is already used by Questie");
+  });
+
   test("disables, enables and deletes an entry", async () => {
     const row = await env.DB.prepare("SELECT id FROM registry_addons WHERE name = 'Questie'").first<{ id: number }>();
     const jwt = await user();
