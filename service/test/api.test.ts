@@ -1,6 +1,5 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, test } from "vite-plus/test";
-import { registry, registryEtag } from "../src/generated/registry.ts";
 import { createApp } from "../src/index.ts";
 import { ipHash } from "../src/ratelimit.ts";
 import releaseJson from "./fixtures/release.json";
@@ -70,7 +69,7 @@ describe("POST /v1/resolve", () => {
       size: null,
       publishedAt: "2026-10-20T12:00:00Z",
       flavorVerified: true,
-      folders: registry.addons.find((a) => a.source === "github:Questie/Questie")!.folders,
+      folders: ["Questie", "QuestieDB", "QuestieTrace"],
       defaultName: null,
       note: null,
     });
@@ -202,18 +201,20 @@ describe("GET /v1/search", () => {
 describe("GET /v1/registry and /v1/version", () => {
   const app = createApp({ fetch: fakeFetch({}).fetch });
 
-  test("the registry has an ETag and answers 304 to it", async () => {
+  test("the registry comes from D1, has an ETag of its version and answers 304 to it", async () => {
     const res = await app.request("/v1/registry", {}, env);
     expect(res.status).toBe(200);
-    expect(res.headers.get("etag")).toBe(registryEtag);
-    const body = (await res.json()) as typeof registry;
-    expect(body.version).toBe(registry.version);
+    expect(res.headers.get("etag")).toBe('"1"');
+    const body = (await res.json()) as { version: number; updatedAt: string; addons: { name: string }[] };
+    expect(body.version).toBe(1);
+    expect(body.updatedAt).toBe("2026-11-30T00:00:00Z");
+    expect(body.addons[0]!.name).toBe("Questie");
     expect(body.addons.length).toBeGreaterThan(50);
     expect(body.addons[0]).toEqual(
       expect.objectContaining({ aliases: expect.any(Array), description: null, disabled: null }),
     );
 
-    const cached = await app.request("/v1/registry", { headers: { "if-none-match": `W/"x", ${registryEtag}` } }, env);
+    const cached = await app.request("/v1/registry", { headers: { "if-none-match": `W/"x", "1"` } }, env);
     expect(cached.status).toBe(304);
   });
 

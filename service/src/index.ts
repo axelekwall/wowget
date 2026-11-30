@@ -3,10 +3,9 @@ import * as v from "valibot";
 import { apiError } from "./api-error.ts";
 import type { Env } from "./env.ts";
 import { isFlavor, type Flavor } from "./flavor.ts";
-import { registry, registryEtag, registryJson } from "./generated/registry.ts";
 import type { FetchFn } from "./http.ts";
 import { ipHash } from "./ratelimit.ts";
-import { documentEntries } from "./registry.ts";
+import { loadRegistry, registryDocument, registryEtag } from "./registry.ts";
 import { MAX_ITEMS, resolveItems, ResolveRequestSchema } from "./resolve.ts";
 import { queryWords } from "./search/index.ts";
 import { MAX_QUERY_WORDS, search } from "./search/service.ts";
@@ -46,8 +45,6 @@ function sameEtag(header: string | undefined, etag: string): boolean {
 
 export function createApp(options: AppOptions = {}) {
   const upstreamFetch: FetchFn = options.fetch ?? ((input, init) => fetch(input, init));
-  const entries = documentEntries(registry);
-  const bySource = new Map(entries.map((e) => [e.source.toLowerCase(), e]));
   const app = new Hono<{ Bindings: Env }>();
 
   app.get("/v1/version", async (c) => {
@@ -56,9 +53,11 @@ export function createApp(options: AppOptions = {}) {
     return c.body(row.body, 200, { "Content-Type": "application/json; charset=UTF-8", "Cache-Control": "max-age=300" });
   });
 
-  app.get("/v1/registry", (c) => {
-    if (sameEtag(c.req.header("if-none-match"), registryEtag)) return c.body(null, 304, { ETag: registryEtag });
-    return c.body(registryJson, 200, { "Content-Type": "application/json; charset=UTF-8", ETag: registryEtag });
+  app.get("/v1/registry", async (c) => {
+    const registry = await loadRegistry(c.env.DB);
+    const etag = registryEtag(registry.version);
+    if (sameEtag(c.req.header("if-none-match"), etag)) return c.body(null, 304, { ETag: etag });
+    return c.json(registryDocument(registry), 200, { ETag: etag });
   });
 
   app.post(
@@ -82,11 +81,12 @@ export function createApp(options: AppOptions = {}) {
       const { items } = parsed.output;
       if (items.length > MAX_ITEMS) return apiError(c, 413, "too_large", `At most ${MAX_ITEMS} items per request.`);
 
+      const { entries } = await loadRegistry(c.env.DB);
       const { results, upstreamRequests } = await resolveItems(items, {
         db: c.env.DB,
         fetch: upstreamFetch,
         githubToken: c.env.GITHUB_TOKEN || undefined,
-        registry: bySource,
+        registry: new Map(entries.map((e) => [e.source.toLowerCase(), e])),
         now: options.now,
       });
       console.log(JSON.stringify({ event: "resolve", items: items.length, upstreamRequests }));
@@ -128,6 +128,7 @@ export function createApp(options: AppOptions = {}) {
         return apiError(c, 400, "bad_request", `limit must be a whole number from 1 to ${SEARCH_MAX_LIMIT}.`);
       }
 
+      const { entries } = await loadRegistry(c.env.DB);
       const result = await search(
         {
           db: c.env.DB,
