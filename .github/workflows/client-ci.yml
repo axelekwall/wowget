@@ -40,7 +40,7 @@ jobs:
       PESTER_VERSION: 5.9.1
       PSSCRIPTANALYZER_VERSION: 1.25.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Download the pinned PowerShell
         run: |
           url=$(jq -r --arg a "${{ matrix.asset }}" '.assets[$a].url' client/runtime.json)
