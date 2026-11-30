@@ -24,6 +24,11 @@ export default defineConfig({
         worker: "wowget",
         exportName: "CatalogueImport",
       }),
+      REGISTRY_CHECK: bindings.workflow({
+        name: "wowget-registry-check",
+        worker: "wowget",
+        exportName: "RegistryCheck",
+      }),
       RESOLVE_LIMITER: bindings.rateLimit({
         namespace: "1001",
         simple: {
@@ -62,6 +67,14 @@ export default defineConfig({
           limit: 1,
         },
         schedules: ["30 5 * * *"],
+      }),
+      // One daily run over every entry, and admin re-checks of single entries beside it.
+      RegistryCheck: exports.workflow({
+        name: "wowget-registry-check",
+        concurrency: {
+          limit: 3,
+        },
+        schedules: ["0 6 * * *"],
       }),
     },
   },

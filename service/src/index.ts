@@ -159,5 +159,6 @@ export function createApp(options: AppOptions = {}) {
 }
 
 export { CatalogueImport } from "./catalogue/workflow.ts";
+export { RegistryCheck } from "./registry-check/workflow.ts";
 
 export default createApp();

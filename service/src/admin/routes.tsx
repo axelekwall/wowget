@@ -7,6 +7,7 @@ import type { Env } from "../env.ts";
 import { isFlavor, type Flavor } from "../flavor.ts";
 import { loadRegistry } from "../registry.ts";
 import { ipHash } from "../ratelimit.ts";
+import { latestChecks } from "../registry-check/record.ts";
 import { bearer, endSession, sameSecret, startSession, validSession } from "./auth.ts";
 import { AuditList, EntryForm, EntryPage, Layout, LoginPage, RegistryList } from "./pages.tsx";
 import { applyChange, audit, listAudit, listEntries, type Change, type EntryInput } from "./store.ts";
@@ -126,11 +127,15 @@ export function adminApp(options: { now: () => number }) {
   app.get("/", (c) => c.redirect("/admin/registry"));
 
   app.get("/registry", async (c) => {
-    const [entries, registry] = await Promise.all([listEntries(c.env.DB), loadRegistry(c.env.DB)]);
+    const [entries, registry, checks] = await Promise.all([
+      listEntries(c.env.DB),
+      loadRegistry(c.env.DB),
+      latestChecks(c.env.DB),
+    ]);
     return page(
       c,
       "Registry",
-      <RegistryList entries={entries} query={c.req.query("q") ?? ""} version={registry.version} />,
+      <RegistryList entries={entries} checks={checks} query={c.req.query("q") ?? ""} version={registry.version} />,
     );
   });
 
@@ -156,11 +161,30 @@ export function adminApp(options: { now: () => number }) {
     const id = Number(c.req.param("id"));
     return (await listEntries(c.env.DB)).find((e) => e.id === id);
   };
+  const checkOf = async (c: Context<AdminEnv>, id: number) => (await latestChecks(c.env.DB)).get(id);
+
+  app.post("/registry/:id{[0-9]+}/recheck", async (c) => {
+    const entry = await entryById(c);
+    if (!entry) return page(c, "Not found", <p>No such registry entry.</p>, 404);
+    // The instance ID names the entry and the minute, so a double submit starts one check.
+    const minute = new Date(options.now()).toISOString().slice(0, 16).replace(/[-:T]/g, "");
+    try {
+      await c.env.REGISTRY_CHECK.create({ id: `recheck-${entry.id}-${minute}`, params: { entryIds: [entry.id] } });
+    } catch (err) {
+      if (!String(err).toLowerCase().includes("already")) throw err;
+    }
+    return c.redirect(`/admin/registry/${entry.id}?recheck=1`, 303);
+  });
 
   app.get("/registry/:id{[0-9]+}", async (c) => {
     const entry = await entryById(c);
     if (!entry) return page(c, "Not found", <p>No such registry entry.</p>, 404);
-    return page(c, entry.name, <EntryPage entry={entry} input={entry} problems={[]} />);
+    const notice = c.req.query("recheck") ? "A check has started; reload in a minute to see its result." : undefined;
+    return page(
+      c,
+      entry.name,
+      <EntryPage entry={entry} check={await checkOf(c, entry.id)} input={entry} problems={[]} notice={notice} />,
+    );
   });
 
   app.post("/registry/:id{[0-9]+}", async (c) => {
@@ -171,7 +195,12 @@ export function adminApp(options: { now: () => number }) {
       ? { ok: false as const, problems }
       : await applyChange(c.env.DB, { action: "edit", id: entry.id, input }, actor(c), now());
     if (result.ok) return c.redirect(`/admin/registry/${entry.id}`, 303);
-    return page(c, entry.name, <EntryPage entry={entry} input={input} problems={result.problems} />, 400);
+    return page(
+      c,
+      entry.name,
+      <EntryPage entry={entry} check={await checkOf(c, entry.id)} input={input} problems={result.problems} />,
+      400,
+    );
   });
 
   app.post("/registry/:id{[0-9]+}/:action{disable|enable|delete}", async (c) => {
@@ -185,7 +214,12 @@ export function adminApp(options: { now: () => number }) {
     } else change = { action, id: entry.id };
     const result = await applyChange(c.env.DB, change, actor(c), now());
     if (result.ok) return c.redirect(action === "delete" ? "/admin/registry" : `/admin/registry/${entry.id}`, 303);
-    return page(c, entry.name, <EntryPage entry={entry} input={entry} problems={result.problems} />, 400);
+    return page(
+      c,
+      entry.name,
+      <EntryPage entry={entry} check={await checkOf(c, entry.id)} input={entry} problems={result.problems} />,
+      400,
+    );
   });
 
   app.get("/audit", async (c) => page(c, "Audit", <AuditList rows={await listAudit(c.env.DB)} />));

@@ -131,13 +131,7 @@ export async function applyChange(db: D1Database, change: Change, actor: string,
 
   // D1 has no interactive transactions: the batch fails, and writes nothing, when another change
   // landed after this one was validated. json() of a non-JSON string raises the error.
-  const statements: D1PreparedStatement[] = [
-    db
-      .prepare(
-        "SELECT CASE WHEN (SELECT value FROM registry_meta WHERE key = 'version') IS ? THEN 1 ELSE json('registry changed') END",
-      )
-      .bind(version),
-  ];
+  const statements: D1PreparedStatement[] = [versionGuard(db, version)];
   let entryName = target?.name ?? next!.name;
   let detail: unknown;
   let id = target?.id ?? 0;
@@ -220,13 +214,22 @@ export async function applyChange(db: D1Database, change: Change, actor: string,
   return { ok: true, id };
 }
 
-async function readVersion(db: D1Database): Promise<string | null> {
+/** A statement that fails its batch, which then writes nothing, unless the version is still `version`. */
+export function versionGuard(db: D1Database, version: string | null): D1PreparedStatement {
+  return db
+    .prepare(
+      "SELECT CASE WHEN (SELECT value FROM registry_meta WHERE key = 'version') IS ? THEN 1 ELSE json('registry changed') END",
+    )
+    .bind(version);
+}
+
+export async function readVersion(db: D1Database): Promise<string | null> {
   const row = await db.prepare("SELECT value FROM registry_meta WHERE key = 'version'").first<{ value: string }>();
   return row?.value ?? null;
 }
 
 /** Raises the registry version, so clients holding the old ETag fetch the change. */
-function bumpVersion(db: D1Database, at: string): D1PreparedStatement[] {
+export function bumpVersion(db: D1Database, at: string): D1PreparedStatement[] {
   return [
     db.prepare(
       `INSERT INTO registry_meta (key, value) VALUES ('version', '1')
