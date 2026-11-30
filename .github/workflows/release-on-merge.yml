@@ -44,3 +44,4 @@ jobs:
       tag: ${{ needs.version.outputs.tag }}
     secrets:
       WOWGET_SIGNING_KEY: ${{ secrets.WOWGET_SIGNING_KEY }}
+      WOWGET_RELEASE_KEY: ${{ secrets.WOWGET_RELEASE_KEY }}

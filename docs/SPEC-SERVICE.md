@@ -50,7 +50,7 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
     request limits and short-lived challenges where applicable. Authenticated
     sync is bounded per device as well as per IP.
 
-- **Cloudflare Access** in front of `/admin/*`.
+- **Admin key** sign-in for `/admin/*` (see "Admin interface").
 - **Workflows** run every background job: the catalogue import, registry
   and suggestion checks, and housekeeping. Each job is a Workflow class
   exported by the Worker, with its cron schedule in `cloudflare.config.ts`.
@@ -124,8 +124,8 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 ### Deviations in phases 0 to 2
 
-- **`/v1/version`** reads its body from a one-row D1 table (`app_version`), since the admin
-  API that writes it is phase 3a. Until a row exists it answers `404 not_found`.
+- **`/v1/version`** reads its body from a one-row D1 table (`app_version`), which
+  `/admin/api/version` writes. Until a release has been published it answers `404 not_found`.
 - **Resolve results** also carry `defaultName` (the WoWInterface name `add` uses when none is
   given) and `note` (why an older release was chosen), both `null` when absent. Item error
   codes are `bad_request`, `source`, `flavor`, `upstream` and `internal`.
@@ -162,7 +162,7 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 All endpoints are under `/v1`, take and return JSON (`application/json`,
 UTF-8), and send `Cache-Control` where noted. Errors are
 `{ "error": { "code": "<code>", "message": "<text>" } }` with a 4xx or 5xx
-status. Codes: `bad_request`, `not_found`, `conflict`, `too_large`,
+status. Codes: `bad_request`, `forbidden` (admin only), `not_found`, `conflict`, `too_large`,
 `rate_limited` (with `Retry-After`), `upstream` (a source failed), `internal`.
 
 Every CLI request carries `User-Agent: wowget/<version> (<os>-<arch>)`.
@@ -460,26 +460,43 @@ CREATE TABLE audit (
 - `/admin`, server-rendered HTML from the Worker with plain forms and no
   client-side framework, so it needs no build step and no new front-end
   dependency.
-- Behind Cloudflare Access (an application on `/admin/*`, login with the
-  maintainer's email one-time code). The Worker also verifies the
-  `Cf-Access-Jwt-Assertion` header against the Access team's keys, so a
-  misconfigured route does not open the admin area.
+- Signed in with an admin key: the Worker secret `ADMIN_KEY`, a long random
+  string. `/admin/login` compares it in constant time and sets a session
+  cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, path `/admin`, seven
+  days) signed with an HMAC of the key, so changing the key ends every
+  session. Sign-in attempts are limited to 5 a minute per IP hash. While
+  `ADMIN_KEY` is unset, the admin pages are refused.
+- `/admin/api/version` takes a separate release key, the Worker secret
+  `RELEASE_KEY`, as `Authorization: Bearer <key>`, so the CI secret cannot
+  edit the registry. While it is unset the API is refused. Form posts also
+  need a same-origin `Origin` header, and admin responses are
+  `Cache-Control: no-store`.
 - Pages:
-  - **Suggestions**: the queue with count, source, proposed name, note, check
-    result per flavor; accept (with an editable name and description), reject,
-    re-check.
-  - **Registry**: list, search, edit name, aliases, description, rank;
-    disable and enable; delete; re-check.
-  - **Service**: registry version, last check and catalogue import times,
+  - **Suggestions** (3b): the queue with count, source, proposed name, note,
+    check result per flavor; accept (with an editable name and description),
+    reject, re-check.
+  - **Registry**: list, search, add, edit name, aliases, flavors, folders,
+    description, rank; disable and enable; delete; re-check (with the check
+    Workflow). Until the check Workflow exists, flavors and folders are
+    entered by hand. Every change is validated against the whole registry
+    (names and aliases share one namespace) and bumps the registry version
+    in the same `batch()` as the change and its audit row.
+  - **Audit**: the latest audit rows.
+  - **Service** (3b): registry version, last check and catalogue import times,
     request and rate-limit counters for the last 7 days from Analytics
     Engine, and failed Workflow instances. Show aggregate operational
     counters only.
 - Every change writes an audit row: time, actor, action, entry. The actor is
-  the Access user's email, the Cloudflare job identity for scheduled work,
-  or the release service token's client ID for version publication.
-- `/admin/api/version` accepts release metadata from the publication
-  workflow. Scheduled jobs use Cloudflare bindings and record their
-  results directly in D1.
+  `admin` for the admin pages, the Cloudflare job identity for scheduled
+  work, or `release` for version publication.
+- `POST /admin/api/version` takes the `/v1/version` document as its body,
+  checks its shape and stores it as the one `app_version` row. A version older
+  than the stored one is refused with `409 conflict`; the same version again
+  replaces it. The release
+  workflow's publish job calls it after creating a stable release, with the
+  release key; prereleases are not announced. A failed announcement fails the
+  job, and a rerun skips the existing release and announces again. Scheduled jobs use Cloudflare bindings and
+  record their results directly in D1.
 
 ## Repository and deployment
 
@@ -512,12 +529,19 @@ CREATE TABLE audit (
      --text <value>` for `GITHUB_TOKEN` and `IP_HASH_SALT` (a long random
      string). Without them the Worker runs with unauthenticated
      GitHub requests and the public development salt.
+  5. The admin keys: two long random strings (`openssl rand -base64 32`),
+     set as the Worker secrets `ADMIN_KEY` and `RELEASE_KEY` the same way,
+     and the release key also as the GitHub secret `WOWGET_RELEASE_KEY`
+     (release-on-merge passes it to the release workflow). Without that
+     GitHub secret the release workflow skips the version announcement with
+     a warning.
 
   | Secret | Where | Used for |
   |---|---|---|
   | GitHub token, read-only public access | Worker | `/v1/resolve`, GitHub search |
   | IP-hash salt | Worker | rate-limit keys |
-  | Access service token (client id and secret) | GitHub Actions | release publication calling `/admin/api/version` |
+  | Admin key, `ADMIN_KEY` | Worker | signing in to the admin pages and signing their sessions |
+  | Release key, `RELEASE_KEY` (Worker) and `WOWGET_RELEASE_KEY` (GitHub Actions) | Worker and GitHub Actions | release publication calling `/admin/api/version` |
   | Cloudflare API token (Workers Scripts, D1 and Workers Routes edit) and the account id, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions | deploying the service and applying D1 migrations |
   | Release signing key (ECDSA P-256 private key), `WOWGET_SIGNING_KEY` | GitHub Actions, release build job only | signing release zips |
   | Better Auth secret | Worker | signing and encrypting dashboard sessions and auth tokens |
@@ -526,7 +550,7 @@ CREATE TABLE audit (
   not secrets, and are fixed before the first enrollment.
 - Keeping the service code public adds no attack surface: the public client
   already shows every endpoint, and the defences (rate limits, size caps,
-  host allowlists, Access, secrets) do not depend on the code being hidden.
+  host allowlists, admin keys, secrets) do not depend on the code being hidden.
 - `WOWGET_API_URL` lets anyone point the client at their own deployment.
 
 ## Abuse and failure

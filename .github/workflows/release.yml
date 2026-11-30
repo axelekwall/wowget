@@ -16,6 +16,8 @@ on:
     secrets:
       WOWGET_SIGNING_KEY:
         required: true
+      WOWGET_RELEASE_KEY:
+        required: false
   pull_request:
     paths:
       - ".github/workflows/release.yml"
@@ -184,7 +186,43 @@ jobs:
           where="--verify-tag"
           if [ -n "$NEW_TAG" ]; then where="--target $GITHUB_SHA"; fi
           cd release
+          # A rerun after a failed announcement finds the release already there.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists."
+            exit 0
+          fi
           gh release create "$TAG" \
             "wowget-$version.zip" "wowget-$version.zip.sha256" "wowget-$version.zip.sig" \
             install.ps1 install.sh uninstall.ps1 uninstall.sh \
             $where --title "$TAG" --generate-notes $prerelease
+      # /v1/version announces stable releases only. Without the release key the release still
+      # ships; the service keeps announcing the previous version. A failed announcement fails the
+      # job, and rerunning it skips the existing release and announces again.
+      - name: Announce the release to the service
+        if: ${{ !contains(env.TAG, '-') }}
+        env:
+          WOWGET_RELEASE_KEY: ${{ secrets.WOWGET_RELEASE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE: https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}
+        run: |
+          if [ -z "$WOWGET_RELEASE_KEY" ]; then
+            echo "::warning::WOWGET_RELEASE_KEY is not set; /v1/version is not updated."
+            exit 0
+          fi
+          version="${TAG#v}"
+          # The published assets, not this run's build: a rerun of the whole workflow rebuilds the
+          # zip, but the release it found already there keeps its original files.
+          mkdir published && cd published
+          gh release download "$TAG" --pattern "wowget-$version.zip" --pattern "wowget-$version.zip.sha256"
+          sha256=$(cut -d' ' -f1 "wowget-$version.zip.sha256")
+          unzip -p "wowget-$version.zip" runtime.json > runtime.json
+          jq -n --arg version "$version" --arg base "$BASE" --arg sha256 "$sha256" --slurpfile runtime runtime.json '{
+            app: { version: $version, url: "\($base)/wowget-\($version).zip", sha256: $sha256 },
+            runtime: $runtime[0],
+            installers: { ps1: "\($base)/install.ps1", sh: "\($base)/install.sh" }
+          }' > version.json
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 10 -X POST https://wowget.axelekwall.se/admin/api/version \
+            -H "Authorization: Bearer $WOWGET_RELEASE_KEY" \
+            -H "Content-Type: application/json" \
+            --data-binary @version.json
