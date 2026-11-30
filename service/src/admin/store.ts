@@ -102,7 +102,7 @@ function entryFromInput(input: EntryInput, disabled: string | undefined): Regist
  * row in one batch.
  */
 export async function applyChange(db: D1Database, change: Change, actor: string, now: Date): Promise<ChangeResult> {
-  const entries = await listEntries(db);
+  const [entries, version] = await Promise.all([listEntries(db), readVersion(db)]);
   const at = now.toISOString();
   const target = change.action === "add" ? undefined : entries.find((e) => e.id === change.id);
   if (change.action !== "add" && !target) return { ok: false, problems: ["No such registry entry."] };
@@ -129,7 +129,15 @@ export async function applyChange(db: D1Database, change: Change, actor: string,
       return { ok: false, problems: problems.map((p) => p.replace(/^addon #\d+(?: \([^)]*\))?: /, "")) };
   }
 
-  const statements: D1PreparedStatement[] = [];
+  // D1 has no interactive transactions: the batch fails, and writes nothing, when another change
+  // landed after this one was validated. json() of a non-JSON string raises the error.
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare(
+        "SELECT CASE WHEN (SELECT value FROM registry_meta WHERE key = 'version') IS ? THEN 1 ELSE json('registry changed') END",
+      )
+      .bind(version),
+  ];
   let entryName = target?.name ?? next!.name;
   let detail: unknown;
   let id = target?.id ?? 0;
@@ -199,9 +207,22 @@ export async function applyChange(db: D1Database, change: Change, actor: string,
   }
   statements.push(...bumpVersion(db, at));
   statements.push(audit(db, at, actor, change.action, entryName, detail));
-  const results = await db.batch<{ id: number }>(statements);
-  if (change.action === "add") id = results[0]!.results[0]!.id;
+  let results: D1Result<{ id: number }>[];
+  try {
+    results = await db.batch<{ id: number }>(statements);
+  } catch (err) {
+    if ((await readVersion(db)) !== version) {
+      return { ok: false, problems: ["The registry changed while this was saved; check the entry and try again."] };
+    }
+    throw err;
+  }
+  if (change.action === "add") id = results[1]!.results[0]!.id;
   return { ok: true, id };
+}
+
+async function readVersion(db: D1Database): Promise<string | null> {
+  const row = await db.prepare("SELECT value FROM registry_meta WHERE key = 'version'").first<{ value: string }>();
+  return row?.value ?? null;
 }
 
 /** Raises the registry version, so clients holding the old ETag fetch the change. */

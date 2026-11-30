@@ -5,13 +5,13 @@ import * as v from "valibot";
 import { apiError } from "../api-error.ts";
 import type { Env } from "../env.ts";
 import { isFlavor, type Flavor } from "../flavor.ts";
-import type { FetchFn } from "../http.ts";
 import { loadRegistry } from "../registry.ts";
-import { accessConfig, verifyAccessToken, type AccessIdentity } from "./access.ts";
-import { AuditList, EntryForm, EntryPage, Layout, RegistryList } from "./pages.tsx";
+import { ipHash } from "../ratelimit.ts";
+import { bearer, endSession, sameSecret, startSession, validSession } from "./auth.ts";
+import { AuditList, EntryForm, EntryPage, Layout, LoginPage, RegistryList } from "./pages.tsx";
 import { applyChange, audit, listAudit, listEntries, type Change, type EntryInput } from "./store.ts";
 
-type AdminEnv = { Bindings: Env; Variables: { identity: AccessIdentity } };
+type AdminEnv = { Bindings: Env; Variables: { actor: "admin" | "release" } };
 
 const Asset = v.object({ url: v.pipe(v.string(), v.url()), sha256: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/)) });
 
@@ -60,37 +60,57 @@ async function readEntryForm(c: Context<AdminEnv>): Promise<{ input: EntryInput;
   return { input, problems };
 }
 
-export function adminApp(options: { fetch: FetchFn; now: () => number }) {
+export function adminApp(options: { now: () => number }) {
   const app = new Hono<AdminEnv>();
 
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
-    const api = c.req.path.startsWith("/admin/api/");
-    const deny = (message: string) => (api ? apiError(c, 403, "forbidden", message) : c.text(message, 403));
-    const config = accessConfig(c.env);
-    if (!config) return deny("The admin area is not configured.");
-    const token = c.req.header("cf-access-jwt-assertion");
-    const identity = token ? await verifyAccessToken(token, config, options.fetch, options.now()) : undefined;
-    if (!identity) return deny("This needs a valid Cloudflare Access login.");
-    // Pages are for people; the API is for the release workflow's service token.
-    if (api !== (identity.kind === "service")) return deny("This identity cannot use this part of the admin area.");
-    c.set("identity", identity);
     await next();
   });
   app.use("*", csrf());
 
-  const actor = (c: Context<AdminEnv>) => {
-    const id = c.get("identity");
-    return id.kind === "user" ? id.email : id.clientId;
-  };
+  app.get("/login", (c) => c.html(<LoginPage problem={undefined} />));
+
+  app.post("/login", async (c) => {
+    if (!c.env.ADMIN_KEY) return c.text("The admin area is not configured.", 403);
+    const ip = c.req.header("cf-connecting-ip") ?? "unknown";
+    const { success } = await c.env.LOGIN_LIMITER.limit({ key: await ipHash(ip, c.env.IP_HASH_SALT) });
+    if (!success) return c.html(<LoginPage problem="Too many attempts; try again in a minute." />, 429);
+    const key = (await c.req.formData()).get("key");
+    if (typeof key !== "string" || !(await sameSecret(key, c.env.ADMIN_KEY))) {
+      return c.html(<LoginPage problem="That is not the admin key." />, 403);
+    }
+    await startSession(c, c.env.ADMIN_KEY, options.now());
+    return c.redirect("/admin/registry", 303);
+  });
+
+  app.post("/logout", (c) => {
+    endSession(c);
+    return c.redirect("/admin/login", 303);
+  });
+
+  // Pages need a session from the admin key; the API needs the release key, so a leaked CI
+  // secret cannot edit the registry.
+  app.use("/api/*", async (c, next) => {
+    const token = bearer(c.req.header("authorization"));
+    if (!c.env.RELEASE_KEY || !token || !(await sameSecret(token, c.env.RELEASE_KEY))) {
+      return apiError(c, 403, "forbidden", "This needs the release key.");
+    }
+    c.set("actor", "release");
+    await next();
+  });
+  app.use("*", async (c, next) => {
+    if (c.req.path.startsWith("/admin/api/")) return next();
+    if (!c.env.ADMIN_KEY) return c.text("The admin area is not configured.", 403);
+    if (!(await validSession(c, c.env.ADMIN_KEY, options.now()))) return c.redirect("/admin/login", 303);
+    c.set("actor", "admin");
+    await next();
+  });
+
+  const actor = (c: Context<AdminEnv>) => c.get("actor");
   const now = () => new Date(options.now());
   const page = (c: Context<AdminEnv>, title: string, body: Child, status: 200 | 400 | 404 = 200) =>
-    c.html(
-      <Layout title={title} actor={actor(c)}>
-        {body}
-      </Layout>,
-      status,
-    );
+    c.html(<Layout title={title}>{body}</Layout>, status);
 
   app.get("/", (c) => c.redirect("/admin/registry"));
 

@@ -145,7 +145,7 @@ export function createApp(options: AppOptions = {}) {
     },
   );
 
-  app.route("/admin", adminApp({ fetch: upstreamFetch, now: options.now ?? Date.now }));
+  app.route("/admin", adminApp({ now: options.now ?? Date.now }));
 
   app.notFound((c) => apiError(c, 404, "not_found", "No such endpoint."));
   app.onError((err, c) => {

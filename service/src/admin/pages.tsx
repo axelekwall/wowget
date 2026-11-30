@@ -5,7 +5,7 @@ import type { AdminEntry, AuditRow, EntryInput } from "./store.ts";
 const STYLE = `
 body{font:15px/1.45 system-ui,sans-serif;margin:0;color:#1d1d1f;background:#fafafa}
 header{display:flex;gap:1.5rem;align-items:baseline;padding:.75rem 1.5rem;background:#fff;border-bottom:1px solid #ddd}
-header strong{font-size:1.05rem}header span{margin-left:auto;color:#666;font-size:.85rem}
+header strong{font-size:1.05rem}
 main{padding:1.25rem 1.5rem;max-width:72rem}
 table{border-collapse:collapse;width:100%;background:#fff}
 th,td{text-align:left;padding:.4rem .6rem;border-bottom:1px solid #eee;vertical-align:top}
@@ -14,7 +14,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 .muted{color:#777}.disabled{color:#a33}
 form.inline{display:inline}
 label{display:block;margin:.75rem 0 .25rem;font-weight:600}
-input[type=text],input[type=number],input[type=search]{width:100%;max-width:36rem;padding:.35rem .5rem;font:inherit}
+input[type=text],input[type=password],input[type=number],input[type=search]{width:100%;max-width:36rem;padding:.35rem .5rem;font:inherit}
 fieldset{border:0;padding:0;margin:0}fieldset label{display:inline;font-weight:400;margin-right:1rem}
 button{font:inherit;padding:.3rem .8rem;cursor:pointer}
 .problems{background:#fdecea;border:1px solid #f5c2bd;padding:.5rem 1rem;margin-bottom:1rem}
@@ -22,7 +22,7 @@ button{font:inherit;padding:.3rem .8rem;cursor:pointer}
 pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:.8rem}
 `;
 
-export function Layout(props: { title: string; actor: string; children: Child }) {
+export function Layout(props: { title: string; children: Child; signedIn?: boolean }) {
   return (
     <html lang="en">
       <head>
@@ -35,9 +35,15 @@ export function Layout(props: { title: string; actor: string; children: Child })
       <body>
         <header>
           <strong>wowget admin</strong>
-          <a href="/admin/registry">Registry</a>
-          <a href="/admin/audit">Audit</a>
-          <span>{props.actor}</span>
+          {props.signedIn === false ? null : (
+            <>
+              <a href="/admin/registry">Registry</a>
+              <a href="/admin/audit">Audit</a>
+              <form class="inline" method="post" action="/admin/logout" style="margin-left:auto">
+                <button type="submit">Sign out</button>
+              </form>
+            </>
+          )}
         </header>
         <main>
           <h1>{props.title}</h1>
@@ -203,5 +209,20 @@ export function AuditList(props: { rows: AuditRow[] }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+export function LoginPage(props: { problem: string | undefined }) {
+  return (
+    <Layout title="Sign in" signedIn={false}>
+      {props.problem ? <Problems problems={[props.problem]} /> : null}
+      <form method="post" action="/admin/login">
+        <label for="key">Admin key</label>
+        <input type="password" id="key" name="key" autocomplete="current-password" required />
+        <div class="actions">
+          <button type="submit">Sign in</button>
+        </div>
+      </form>
+    </Layout>
   );
 }

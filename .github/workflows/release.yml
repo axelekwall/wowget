@@ -16,9 +16,7 @@ on:
     secrets:
       WOWGET_SIGNING_KEY:
         required: true
-      ACCESS_CLIENT_ID:
-        required: false
-      ACCESS_CLIENT_SECRET:
+      WOWGET_RELEASE_KEY:
         required: false
   pull_request:
     paths:
@@ -188,21 +186,26 @@ jobs:
           where="--verify-tag"
           if [ -n "$NEW_TAG" ]; then where="--target $GITHUB_SHA"; fi
           cd release
+          # A rerun after a failed announcement finds the release already there.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists."
+            exit 0
+          fi
           gh release create "$TAG" \
             "wowget-$version.zip" "wowget-$version.zip.sha256" "wowget-$version.zip.sig" \
             install.ps1 install.sh uninstall.ps1 uninstall.sh \
             $where --title "$TAG" --generate-notes $prerelease
-      # /v1/version announces stable releases only. Without the Access service token secrets the
-      # release still ships; the service keeps announcing the previous version.
+      # /v1/version announces stable releases only. Without the release key the release still
+      # ships; the service keeps announcing the previous version. A failed announcement fails the
+      # job, and rerunning it skips the existing release and announces again.
       - name: Announce the release to the service
         if: ${{ !contains(env.TAG, '-') }}
         env:
-          ACCESS_CLIENT_ID: ${{ secrets.ACCESS_CLIENT_ID }}
-          ACCESS_CLIENT_SECRET: ${{ secrets.ACCESS_CLIENT_SECRET }}
+          WOWGET_RELEASE_KEY: ${{ secrets.WOWGET_RELEASE_KEY }}
           BASE: https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}
         run: |
-          if [ -z "$ACCESS_CLIENT_ID" ] || [ -z "$ACCESS_CLIENT_SECRET" ]; then
-            echo "::warning::ACCESS_CLIENT_ID or ACCESS_CLIENT_SECRET is not set; /v1/version is not updated."
+          if [ -z "$WOWGET_RELEASE_KEY" ]; then
+            echo "::warning::WOWGET_RELEASE_KEY is not set; /v1/version is not updated."
             exit 0
           fi
           version="${TAG#v}"
@@ -214,8 +217,7 @@ jobs:
             runtime: $runtime[0],
             installers: { ps1: "\($base)/install.ps1", sh: "\($base)/install.sh" }
           }' > version.json
-          curl -fsS --retry 3 -X POST https://wowget.axelekwall.se/admin/api/version \
-            -H "CF-Access-Client-Id: $ACCESS_CLIENT_ID" \
-            -H "CF-Access-Client-Secret: $ACCESS_CLIENT_SECRET" \
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 10 -X POST https://wowget.axelekwall.se/admin/api/version \
+            -H "Authorization: Bearer $WOWGET_RELEASE_KEY" \
             -H "Content-Type: application/json" \
             --data-binary @version.json

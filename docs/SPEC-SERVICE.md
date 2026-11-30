@@ -50,7 +50,7 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
     request limits and short-lived challenges where applicable. Authenticated
     sync is bounded per device as well as per IP.
 
-- **Cloudflare Access** in front of `/admin/*`.
+- **Admin key** sign-in for `/admin/*` (see "Admin interface").
 - **Workflows** run every background job: the catalogue import, registry
   and suggestion checks, and housekeeping. Each job is a Workflow class
   exported by the Worker, with its cron schedule in `cloudflare.config.ts`.
@@ -460,17 +460,17 @@ CREATE TABLE audit (
 - `/admin`, server-rendered HTML from the Worker with plain forms and no
   client-side framework, so it needs no build step and no new front-end
   dependency.
-- Behind Cloudflare Access (an application on `/admin/*`, login with the
-  maintainer's email one-time code). The Worker also verifies the
-  `Cf-Access-Jwt-Assertion` header against the Access team's keys (signature,
-  issuer, audience and expiry), so a misconfigured route does not open the
-  admin area. The team domain and the application's audience tag are Worker
-  variables, `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`; while either is unset,
-  every `/admin` request is refused.
-- The pages accept only a user token (one with an `email` claim), and
-  `/admin/api/version` only a service token (a `common_name` claim, the
-  client ID). Form posts also need a same-origin `Origin` header, and admin
-  responses are `Cache-Control: no-store`.
+- Signed in with an admin key: the Worker secret `ADMIN_KEY`, a long random
+  string. `/admin/login` compares it in constant time and sets a session
+  cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, path `/admin`, seven
+  days) signed with an HMAC of the key, so changing the key ends every
+  session. Sign-in attempts are limited to 5 a minute per IP hash. While
+  `ADMIN_KEY` is unset, the admin pages are refused.
+- `/admin/api/version` takes a separate release key, the Worker secret
+  `RELEASE_KEY`, as `Authorization: Bearer <key>`, so the CI secret cannot
+  edit the registry. While it is unset the API is refused. Form posts also
+  need a same-origin `Origin` header, and admin responses are
+  `Cache-Control: no-store`.
 - Pages:
   - **Suggestions** (3b): the queue with count, source, proposed name, note,
     check result per flavor; accept (with an editable name and description),
@@ -487,13 +487,13 @@ CREATE TABLE audit (
     Engine, and failed Workflow instances. Show aggregate operational
     counters only.
 - Every change writes an audit row: time, actor, action, entry. The actor is
-  the Access user's email, the Cloudflare job identity for scheduled work,
-  or the release service token's client ID for version publication.
+  `admin` for the admin pages, the Cloudflare job identity for scheduled
+  work, or `release` for version publication.
 - `POST /admin/api/version` takes the `/v1/version` document as its body,
   checks its shape and stores it as the one `app_version` row. The release
   workflow's publish job calls it after creating a stable release, with the
-  Access service token in `CF-Access-Client-Id` and `CF-Access-Client-Secret`;
-  prereleases are not announced. Scheduled jobs use Cloudflare bindings and
+  release key; prereleases are not announced. A failed announcement fails the
+  job, and a rerun skips the existing release and announces again. Scheduled jobs use Cloudflare bindings and
   record their results directly in D1.
 
 ## Repository and deployment
@@ -527,22 +527,19 @@ CREATE TABLE audit (
      --text <value>` for `GITHUB_TOKEN` and `IP_HASH_SALT` (a long random
      string). Without them the Worker runs with unauthenticated
      GitHub requests and the public development salt.
-  5. The admin area: in Zero Trust, a self-hosted Access application for
-     `wowget.axelekwall.se/admin` with two policies, Allow for the
-     maintainer's email and Service Auth for a service token named for the
-     release workflow. Its audience tag and the team domain
-     (`https://<team>.cloudflareaccess.com`) go into the Worker variables
-     `ACCESS_AUD` and `ACCESS_TEAM_DOMAIN` (same command as the secrets), and
-     the service token's client ID and secret into the GitHub secrets
-     `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET` (release-on-merge passes them to the release workflow). Without the GitHub
-     secrets the release workflow skips the version announcement with a
-     warning.
+  5. The admin keys: two long random strings (`openssl rand -base64 32`),
+     set as the Worker secrets `ADMIN_KEY` and `RELEASE_KEY` the same way,
+     and the release key also as the GitHub secret `WOWGET_RELEASE_KEY`
+     (release-on-merge passes it to the release workflow). Without that
+     GitHub secret the release workflow skips the version announcement with
+     a warning.
 
   | Secret | Where | Used for |
   |---|---|---|
   | GitHub token, read-only public access | Worker | `/v1/resolve`, GitHub search |
   | IP-hash salt | Worker | rate-limit keys |
-  | Access service token (client id and secret), `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET` | GitHub Actions | release publication calling `/admin/api/version` |
+  | Admin key, `ADMIN_KEY` | Worker | signing in to the admin pages and signing their sessions |
+  | Release key, `RELEASE_KEY` (Worker) and `WOWGET_RELEASE_KEY` (GitHub Actions) | Worker and GitHub Actions | release publication calling `/admin/api/version` |
   | Cloudflare API token (Workers Scripts, D1 and Workers Routes edit) and the account id, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions | deploying the service and applying D1 migrations |
   | Release signing key (ECDSA P-256 private key), `WOWGET_SIGNING_KEY` | GitHub Actions, release build job only | signing release zips |
   | Better Auth secret | Worker | signing and encrypting dashboard sessions and auth tokens |
@@ -551,7 +548,7 @@ CREATE TABLE audit (
   not secrets, and are fixed before the first enrollment.
 - Keeping the service code public adds no attack surface: the public client
   already shows every endpoint, and the defences (rate limits, size caps,
-  host allowlists, Access, secrets) do not depend on the code being hidden.
+  host allowlists, admin keys, secrets) do not depend on the code being hidden.
 - `WOWGET_API_URL` lets anyone point the client at their own deployment.
 
 ## Abuse and failure

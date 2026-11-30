@@ -46,6 +46,14 @@ export default defineConfig({
           period: 60,
         },
       }),
+      // Admin sign-in attempts, per IP hash.
+      LOGIN_LIMITER: bindings.rateLimit({
+        namespace: "1004",
+        simple: {
+          limit: 5,
+          period: 60,
+        },
+      }),
     },
     exports: {
       CatalogueImport: exports.workflow({
