@@ -26,6 +26,17 @@ export const VersionSchema = v.object({
   installers: v.object({ ps1: v.pipe(v.string(), v.url()), sh: v.pipe(v.string(), v.url()) }),
 });
 
+/** Compares two x.y.z versions numerically. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return Math.sign(d);
+  }
+  return 0;
+}
+
 function list(value: string | undefined): string[] {
   return (value ?? "")
     .split(",")
@@ -191,6 +202,13 @@ export function adminApp(options: { now: () => number }) {
       const issue = parsed.issues[0];
       const path = issue.path?.map((p) => p.key).join(".") ?? "";
       return apiError(c, 400, "bad_request", `Invalid version document${path ? ` at ${path}` : ""}: ${issue.message}`);
+    }
+    const current = await c.env.DB.prepare("SELECT body FROM app_version WHERE id = 1").first<{ body: string }>();
+    if (current) {
+      const stored = (JSON.parse(current.body) as { app: { version: string } }).app.version;
+      if (compareVersions(parsed.output.app.version, stored) < 0) {
+        return apiError(c, 409, "conflict", `${stored} is already announced; ${parsed.output.app.version} is older.`);
+      }
     }
     const at = now().toISOString();
     const document = JSON.stringify(parsed.output);

@@ -202,6 +202,8 @@ jobs:
         if: ${{ !contains(env.TAG, '-') }}
         env:
           WOWGET_RELEASE_KEY: ${{ secrets.WOWGET_RELEASE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           BASE: https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}
         run: |
           if [ -z "$WOWGET_RELEASE_KEY" ]; then
@@ -209,7 +211,10 @@ jobs:
             exit 0
           fi
           version="${TAG#v}"
-          cd release
+          # The published assets, not this run's build: a rerun of the whole workflow rebuilds the
+          # zip, but the release it found already there keeps its original files.
+          mkdir published && cd published
+          gh release download "$TAG" --pattern "wowget-$version.zip" --pattern "wowget-$version.zip.sha256"
           sha256=$(cut -d' ' -f1 "wowget-$version.zip.sha256")
           unzip -p "wowget-$version.zip" runtime.json > runtime.json
           jq -n --arg version "$version" --arg base "$BASE" --arg sha256 "$sha256" --slurpfile runtime runtime.json '{

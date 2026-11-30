@@ -490,7 +490,9 @@ CREATE TABLE audit (
   `admin` for the admin pages, the Cloudflare job identity for scheduled
   work, or `release` for version publication.
 - `POST /admin/api/version` takes the `/v1/version` document as its body,
-  checks its shape and stores it as the one `app_version` row. The release
+  checks its shape and stores it as the one `app_version` row. A version older
+  than the stored one is refused with `409 conflict`; the same version again
+  replaces it. The release
   workflow's publish job calls it after creating a stable release, with the
   release key; prereleases are not announced. A failed announcement fails the
   job, and a rerun skips the existing release and announces again. Scheduled jobs use Cloudflare bindings and

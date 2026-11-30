@@ -194,6 +194,14 @@ describe("POST /admin/api/version", () => {
     expect(audit).toEqual({ actor: "release", action: "publish" });
   });
 
+  test("refuses an older version than the one announced, and accepts the same one again", async () => {
+    expect((await publish({ ...document, app: { ...document.app, version: "1.3.0" } })).status).toBe(200);
+    const older = await publish(document);
+    expect(older.status).toBe(409);
+    expect(((await older.json()) as { error: { code: string } }).error.code).toBe("conflict");
+    expect((await publish({ ...document, app: { ...document.app, version: "1.3.0" } })).status).toBe(200);
+  });
+
   test("rejects a document of the wrong shape", async () => {
     const res = await publish({ ...document, app: { ...document.app, sha256: "nope" } });
     expect(res.status).toBe(400);
