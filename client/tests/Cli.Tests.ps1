@@ -75,17 +75,13 @@ InModuleScope Wowget {
             }
         }
 
-        It 'reports the automatic first start on stderr and keeps --json output clean' {
-            $era = New-WgDir $dirs @('era')
+        It 'names a TOML manifest of the previous wowget when there is no manifest' {
             $dir = New-WgDir $dirs @('wowget')
-            [System.IO.File]::WriteAllText([System.IO.Path]::Combine($dir, 'wowget.toml'), "[targets.era]`npath = $(ConvertTo-WowgetJsonString $era)`nflavor = `"classic`"`n")
-            $r = Invoke-WgCli $dirs @('list', '--json') @{ WOWGET_MANIFEST = $null; XDG_CONFIG_HOME = $dirs.Root; APPDATA = $dirs.Root }
-            $r.Out | Should -Not -Match '"error"'
-            $r.Exit | Should -Be 0
-            ($r.Out | ConvertFrom-Json).targets[0].name | Should -Be 'era'
-            $r.Err | Should -Match 'wowget: Converted .*wowget.toml'
-            $again = Invoke-WgCli $dirs @('list') @{ WOWGET_MANIFEST = $null; XDG_CONFIG_HOME = $dirs.Root; APPDATA = $dirs.Root }
-            $again.Err | Should -BeNullOrEmpty
+            [System.IO.File]::WriteAllText([System.IO.Path]::Combine($dir, 'wowget.toml'), "[targets.era]`nflavor = `"classic`"`n")
+            $r = Invoke-WgCli $dirs @('list') @{ WOWGET_MANIFEST = $null; XDG_CONFIG_HOME = $dirs.Root; APPDATA = $dirs.Root }
+            $r.Exit | Should -Be 1
+            $r.Err | Should -Match 'wowget\.toml from the previous wowget is not read'
+            $r.Err | Should -Match 'wowget reconcile --adopt'
         } -Skip:($IsMacOS)
 
         It 'exits 1 when doctor finds issues, and refuses self-update outside an install' {

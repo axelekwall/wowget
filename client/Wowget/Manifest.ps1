@@ -238,7 +238,12 @@ function ConvertTo-WowgetManifestText {
 function Read-WowgetManifestText {
     param([Parameter(Mandatory)][string]$Path)
     if (-not [System.IO.File]::Exists($Path)) {
-        throw (New-WowgetError 'not_found' "Manifest not found at $Path. Run `"wowget init`" first.")
+        $why = "Manifest not found at $Path."
+        # The Bun client's manifest sat in the same directory; this client does not read it.
+        $toml = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($Path), 'wowget.toml')
+        if ([System.IO.File]::Exists($toml)) { $why += " $toml from the previous wowget is not read; run `"wowget init`", then `"wowget reconcile --adopt`" to pick up the addons it installed." }
+        else { $why += " Run `"wowget init`" first." }
+        throw (New-WowgetError 'not_found' $why)
     }
     $text = Read-WowgetText $Path
     return [pscustomobject]@{ Text = $text; Manifest = (ConvertFrom-WowgetManifestText $text $Path) }

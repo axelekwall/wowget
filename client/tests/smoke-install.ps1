@@ -50,7 +50,7 @@ try {
 
     $release = [System.IO.Path]::Combine($work, 'release')
     $pwsh = [System.Environment]::ProcessPath
-    $build = Invoke-Program $pwsh @('-NoLogo', '-NoProfile', '-File', [System.IO.Path]::Combine($client, 'build-release.ps1'), '-Version', $version, '-OutDir', $release, '-SigningKeyPath', $keyPath, '-PublicKeyPath', $publicPath)
+    $build = Invoke-Program $pwsh @('-NoLogo', '-NoProfile', '-File', [System.IO.Path]::Combine($client, 'build-release.ps1'), '-Version', $version, '-OutDir', $release, '-SigningKeyPath', $keyPath, '-PublicKeyPath', $publicPath, '-RegistryJson', [System.IO.Path]::Combine($PSScriptRoot, 'registry.json'))
     Assert-That ($build.Exit -eq 0) 'the release builds' $build.Output
 
     # The runtime archive under the name runtime.json gives it, as the installers look it up.

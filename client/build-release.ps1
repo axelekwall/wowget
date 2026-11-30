@@ -8,15 +8,14 @@
 #
 # The signing key is a PKCS#8 PEM file (-SigningKeyPath) or the PEM text in WOWGET_SIGNING_KEY. It
 # must belong to the public key in release-public-key.txt (or -PublicKeyPath), the one place that key
-# is defined. registry.json is -RegistryJson (the service's /v1/registry response) when given, else it
-# is built from registry/addons.toml.
+# is defined. registry.json is -RegistryJson, a /v1/registry document; the release workflow builds it
+# from registry/addons.toml with the service's scripts/build-registry.ts.
 param(
     [Parameter(Mandatory)][string]$Version,
     [string]$OutDir = ([System.IO.Path]::Combine($PSScriptRoot, '..', 'dist', 'client')),
     [string]$SigningKeyPath,
     [string]$PublicKeyPath = ([System.IO.Path]::Combine($PSScriptRoot, 'release-public-key.txt')),
-    [string]$RegistryJson,
-    [string]$RegistryToml = ([System.IO.Path]::Combine($PSScriptRoot, '..', 'registry', 'addons.toml'))
+    [Parameter(Mandatory)][string]$RegistryJson
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
@@ -72,27 +71,11 @@ try {
     "its own notices in its archive.`n"
 
     $registry = & $module {
-        param($RegistryJson, $RegistryToml)
-        if ($RegistryJson) {
-            $text = Read-WowgetText $RegistryJson
-            [void](ConvertFrom-WowgetRegistryDoc (ConvertFrom-WowgetJson $text))
-            return $text
-        }
-        $data = ConvertFrom-WowgetToml (Read-WowgetText $RegistryToml) $RegistryToml
-        $list = { param($v) if ($v -is [System.Collections.IList]) { , [string[]]@($v | Where-Object { $_ -is [string] }) } else { , [string[]]@() } }
-        $addons = foreach ($a in @($data['addon'])) {
-            if (-not ($a['name'] -is [string]) -or -not ($a['source'] -is [string])) { continue }
-            [ordered]@{
-                name = $a['name']; aliases = (& $list $a['aliases']); source = $a['source']; flavors = (& $list $a['flavors'])
-                folders = (& $list $a['folders']); description = $(if ($a['description'] -is [string]) { $a['description'] } else { $null })
-                disabled = $(if ($a['disabled'] -is [string]) { $a['disabled'] } else { $null })
-            }
-        }
-        # Like the service, the version is a hash of the content.
-        $body = ConvertTo-WowgetJsonText ([ordered]@{ version = ''; updatedAt = $null; addons = @($addons) }) -MultilineDepth 0
-        $hash = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($body))).ToLowerInvariant().Substring(0, 16)
-        return (ConvertTo-WowgetJsonText ([ordered]@{ version = $hash; updatedAt = $null; addons = @($addons) }) -MultilineDepth 0) + "`n"
-    } $RegistryJson $RegistryToml
+        param($Path)
+        $text = Read-WowgetText $Path
+        [void](ConvertFrom-WowgetRegistryDoc (ConvertFrom-WowgetJson $text))
+        return $text
+    } $RegistryJson
     $files['registry.json'] = $registry
 
     [void][System.IO.Directory]::CreateDirectory($OutDir)

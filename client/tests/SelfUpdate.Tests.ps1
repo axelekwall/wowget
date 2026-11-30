@@ -15,7 +15,7 @@ InModuleScope Wowget {
         [System.IO.File]::WriteAllText($keyPath, $script:WgKey.ExportPkcs8PrivateKeyPem())
         $script:WgPublicKey = [System.Convert]::ToBase64String($script:WgKey.ExportSubjectPublicKeyInfo())
         [System.IO.File]::WriteAllText($pubPath, $script:WgPublicKey)
-        $out = & ([System.Environment]::ProcessPath) -NoLogo -NoProfile -File ([System.IO.Path]::Combine($PSScriptRoot, '..', 'build-release.ps1')) -Version 9.9.9 -OutDir $script:WgBuild -SigningKeyPath $keyPath -PublicKeyPath $pubPath 2>&1
+        $out = & ([System.Environment]::ProcessPath) -NoLogo -NoProfile -File ([System.IO.Path]::Combine($PSScriptRoot, '..', 'build-release.ps1')) -Version 9.9.9 -OutDir $script:WgBuild -SigningKeyPath $keyPath -PublicKeyPath $pubPath -RegistryJson ([System.IO.Path]::Combine($PSScriptRoot, 'registry.json')) 2>&1
         if ($LASTEXITCODE -ne 0) { throw "build-release.ps1 failed: $out" }
         $script:WgZip = [System.IO.File]::ReadAllBytes([System.IO.Path]::Combine($script:WgBuild, 'wowget-9.9.9.zip'))
         $script:WgSig = [System.IO.File]::ReadAllBytes([System.IO.Path]::Combine($script:WgBuild, 'wowget-9.9.9.zip.sig'))

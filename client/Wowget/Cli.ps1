@@ -25,12 +25,8 @@ $script:Commands = [ordered]@{
     'reconcile'       = @{ Flags = @('target', 'adopt'); Min = 0; Max = 0 }
     'doctor'          = @{ Flags = @('target', 'clean'); Min = 0; Max = 0 }
     'suggest'         = @{ Flags = @('print'); Min = 0; Max = [int]::MaxValue }
-    'migrate'         = @{ Flags = @(); Min = 0; Max = 0 }
     'self-update'     = @{ Flags = @('check'); Min = 0; Max = 0 }
 }
-
-# Commands that do not run the automatic first-start migration.
-$script:NoMigrationCommands = @('migrate', 'self-update')
 
 # Opens a URL in the default browser; returns whether that worked. Tests replace it.
 $script:WowgetOpenUrl = {
@@ -91,8 +87,6 @@ Commands:
   doctor [--clean]                      check targets, markers, TOC interfaces and cache health
   suggest [name...] [--print]           open a GitHub issue that proposes the manifest addons
                                         missing from the addon registry
-  migrate                               convert a TOML manifest and adopt the addons the previous
-                                        wowget installed (runs by itself on the first start)
   self-update [--check]                 install the latest wowget release
 
 search, add, remove, list, outdated, update, install, rollback, reconcile and doctor act on every
@@ -402,7 +396,6 @@ function Format-WowgetResult {
             }
             return $lines -join "`n"
         }
-        'migrate' { return Format-WowgetMigrateResult $Result }
         'self-update' {
             if ($Result.status -eq 'updated') { return "Updated wowget $($Result.current) -> $($Result.latest) at $($Result.path)" }
             if ($Result.status -eq 'available') { return "wowget $($Result.latest) is available (installed: $($Result.current)); run `"wowget self-update`" to install it." }
@@ -410,23 +403,6 @@ function Format-WowgetResult {
         }
         default { return Format-WowgetUpdateResult $Result }
     }
-}
-
-function Format-WowgetMigrateResult {
-    param($Result)
-    $lines = @($Result.notes)
-    if ($null -ne $Result.PSObject.Properties['adopted']) {
-        foreach ($a in $Result.adopted) {
-            $release = if ($a.releaseId -eq 'unknown') { 'release unknown until the next update' } elseif ($a.version) { $a.version } else { $a.releaseId }
-            $how = if ($a.how -eq 'cache') { 'identified in the download cache' } else { 'folders from the registry or the cache' }
-            $lines += "Adopted $($a.name) on $($a.target): $release, $how ($(@($a.folders) -join ', '))"
-        }
-        foreach ($s in $Result.skipped) { $lines += "Not adopted $($s.name) on $($s.target): $($s.reason)" }
-        foreach ($c in $Result.conflicts) { $lines += "Left without a marker on $($c.target): $($c.folder), claimed by $(@($c.addons) -join ', ')" }
-        foreach ($u in $Result.unmarked) { $lines += "Folders without a marker on $($u.target): $(@($u.folders) -join ', '); see `"wowget reconcile`"" }
-    }
-    if ($lines.Count -eq 0) { $lines += 'Nothing to migrate.' }
-    return $lines -join "`n"
 }
 
 function Get-WowgetResultRows {
@@ -488,7 +464,6 @@ function Invoke-WowgetCommand {
         'reconcile' { return Invoke-WowgetReconcile -Options $base -Adopt:([bool]$Values['adopt']) }
         'doctor' { return Invoke-WowgetDoctor -Options $base -Clean:([bool]$Values['clean']) }
         'suggest' { return Invoke-WowgetSuggest -Options $base -Names $CmdArgs }
-        'migrate' { return Invoke-WowgetMigrate -Options $base }
         'self-update' { return Invoke-WowgetSelfUpdate -Options $base -Check:([bool]$Values['check']) }
     }
     throw [WowgetUsageError]::new("Unknown command `"$Key`". Run `"wowget --help`".")
@@ -548,25 +523,19 @@ function Invoke-WowgetCli {
         }
 
         $manifestPath = Get-WowgetManifestPath -Override $values['manifest'] -Env $Env -Platform $platform
-        $overridden = $values.ContainsKey('manifest') -or $null -ne (Get-WowgetEnvValue $Env 'WOWGET_MANIFEST')
         $options = @{
-            ManifestPath       = $manifestPath
-            ManifestOverridden = $overridden
-            Env                = $Env
-            Platform           = $platform
-            Force              = [bool]$values['force']
-            OnEvent            = $progress.OnEvent
+            ManifestPath = $manifestPath
+            Env          = $Env
+            Platform     = $platform
+            Force        = [bool]$values['force']
+            OnEvent      = $progress.OnEvent
         }
-        $need = $null
-        if ($script:NoMigrationCommands -cnotcontains $key) { $need = Get-WowgetMigrationNeed $manifestPath $overridden $Env $platform }
-        $migrating = $null -ne $need -and ($null -ne $need.Toml -or $need.Adopt)
-        if ($migrating -or $script:ReadOnlyCommands -cnotcontains $key) {
+        if ($script:ReadOnlyCommands -cnotcontains $key) {
             $lock = Enter-WowgetLock -StateDir (Get-WowgetStateDir $Env $platform) -TimeoutMs $LockTimeoutMs
             # Under the lock, so no self-update of another wowget is between installing and switching.
             $root = Get-WowgetInstallRoot
             if ($root) { Remove-WowgetOldVersions $root }
         }
-        if ($migrating) { $options.ManifestPath = Invoke-WowgetFirstStart $options $need $progress $Stderr }
         if ($key -ceq 'search' -and $values['refresh']) {
             $Stderr.Write("wowget: note: --refresh does nothing: the addon catalogue is kept by the wowget service.`n")
         }
@@ -617,33 +586,4 @@ function Invoke-WowgetCli {
     } finally {
         if ($null -ne $lock) { $lock.Dispose() }
     }
-}
-
-# The automatic first start after the Bun client: the TOML import and adoption, reported on stderr so
-# that the command's own output stays as it is. Returns the manifest path to use. A failed TOML import
-# stops the command; a failed adoption is a warning, and the command runs anyway.
-function Invoke-WowgetFirstStart {
-    param([hashtable]$Options, $Need, $Progress, [System.IO.TextWriter]$Stderr)
-    $report = {
-        param($result)
-        & $Progress.Flush
-        $text = Format-WowgetMigrateResult $result
-        if ($text -ne 'Nothing to migrate.') { foreach ($line in ($text -split "`n")) { $Stderr.Write("wowget: $line`n") } }
-    }
-    $path = $Options.ManifestPath
-    if ($null -ne $Need.Toml) {
-        $converted = Invoke-WowgetMigrate -Options $Options -SkipAdoption
-        $path = $converted.manifestPath
-        & $report $converted
-    }
-    if (-not $Need.Adopt -or -not [System.IO.File]::Exists($path)) { return $path }
-    $adoptOptions = @{} + $Options
-    $adoptOptions.ManifestPath = $path
-    try {
-        & $report (Invoke-WowgetMigrate -Options $adoptOptions)
-    } catch {
-        & $Progress.Flush
-        $Stderr.Write("wowget: warning: adopting the addons the previous wowget installed failed: $(Get-WowgetErrorMessage $_); run `"wowget migrate`" to try again.`n")
-    }
-    return $path
 }

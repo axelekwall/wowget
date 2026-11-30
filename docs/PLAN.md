@@ -276,8 +276,9 @@ flow of SPEC-SEARCH.md and SPEC-REGISTRY-SUGGEST.md. Details in
   replaces `wowget.toml`; comments in the manifest are no longer possible. A
   `.wowget.json` marker in every installed addon folder replaces `state.db`,
   so the manifest, the markers and a rebuildable cache are the whole local
-  state. The TOML manifest is converted once; `state.db` is not migrated
-  (rollback history is lost).
+  state. Nothing is migrated (decided 2026-11-30): the client reads neither
+  `wowget.toml` nor `state.db`, and `wowget init` followed by
+  `wowget reconcile --adopt` picks up the addons already installed.
 - **A wowget service.** Release resolution, search, the registry and
   registry suggestions move to a Cloudflare Worker in this repository. The
   client depends on it for resolution and search, with no fallback that talks

@@ -266,8 +266,6 @@ client/
     Fs.ps1                       atomic writes through symlinks, JSON text, the lock
     Paths.ps1                    locations, env overrides, game directory detection
     Manifest.ps1                 read, validate, write wowget.json
-    TomlImport.ps1               one-time TOML manifest conversion
-    Migrate.ps1                  first start after the Bun client: TOML import and adoption
     Markers.ps1                  read and write .wowget.json markers
     Api.ps1                      wowget service client (resolve, registry)
     Http.ps1                     one Invoke-WowgetHttp function; the only network call site
@@ -294,9 +292,9 @@ client/
 
 `Errors.ps1` and `Fs.ps1` are not in the first plan: the error class must load
 before every file that throws it, and the write and lock helpers are shared by
-the manifest, the markers and the url: source records. `Migrate.ps1` and
-`Search.ps1` keep the first start and the two service-backed commands out of
-`Ops.ps1`, which holds the commands of phase 1. `/v1/version` is read by
+the manifest, the markers and the url: source records. `Search.ps1` keeps the
+two service-backed commands out of `Ops.ps1`, which holds the commands of
+phase 1. `/v1/version` is read by
 `SelfUpdate.ps1`, its only user.
 
 Rules carried over from the Bun client:
@@ -393,62 +391,6 @@ There is no database. `state.db` from the Bun client is not read.
   line endings, a final newline. After writing, the file is read back and must
   equal what was meant; otherwise the previous file is restored and the write
   fails, as today.
-
-### TOML import
-
-The first command converts a TOML manifest when either:
-
-- the manifest path, from `--manifest`, `WOWGET_MANIFEST` or the default,
-  ends in `.toml`; or
-- the default path (`wowget.json`) does not exist and `wowget.toml` exists in
-  the same directory.
-
-The reader accepts every TOML 1.0 document `Bun.TOML.parse` accepts that holds
-the manifest's value types, since users may have edited the file by hand:
-
-- basic and literal strings, single-line and multi-line, with every escape TOML
-  defines;
-- integers, floats and booleans (read, then rejected by validation where the
-  manifest wants a string, as today);
-- arrays over several lines with trailing commas, inline tables, dotted and
-  quoted keys, standard tables and arrays of tables, comments.
-
-Dates and times are a `manifest` error naming the line, since no manifest key
-takes one. The reader is a separate file (`TomlImport.ps1`) used only here,
-tested against every TOML file in the repository's test fixtures and against
-the TOML test suite's valid cases for the types above.
-
-Conversion:
-
-- Resolves symlinks first and writes `wowget.json` next to the resolved TOML
-  file, so a manifest kept in a dotfiles repository is converted inside that
-  repository. The TOML file is left untouched.
-- When the TOML path was a symlink, also creates a `wowget.json` symlink next
-  to that link, pointing at the new file, on macOS and Linux. On Windows,
-  where creating a symlink needs Developer Mode or administrator rights, it
-  prints the path to point `WOWGET_MANIFEST` at instead.
-- When `--manifest` or `WOWGET_MANIFEST` named the `.toml` file, the command
-  runs on the converted manifest and tells the user to point the flag or
-  variable at the `.json` file from now on.
-- Prints that comments were dropped and that the old file can be deleted.
-
-Implementation notes:
-
-- The reader is tested against the 188 valid TOML 1.0.0 cases of
-  toml-lang/toml-test that hold no date or time (copied into
-  `client/tests/toml-test` with its MIT licence) and against
-  `registry/addons.toml`, the only TOML file in the repository; the test
-  fixtures hold none. Of the suite's 430 invalid cases without dates, it
-  accepts two, both a byte order mark after the start of the file.
-- The TOML layout (`[targets.<name>]`, `[[addon]]`) is mapped to the JSON one
-  and goes through the JSON manifest's validation, so errors name JSON-style
-  positions (`addon #2.name`) prefixed with the TOML file. A manifest with the
-  old `[install]` table is a `manifest` error saying to run `wowget init`.
-- The JSON file takes the TOML file's name: `wowget.toml` becomes
-  `wowget.json`, and a `--manifest` file `addons.toml` becomes `addons.json`.
-- A `wowget.json` that already exists next to the resolved TOML file (another
-  machine converted the shared file) is used as it is, and the symlink next to
-  the link is still created.
 
 ### Markers (`.wowget.json`)
 
@@ -562,8 +504,7 @@ trailing dots and spaces become `_`, reserved Windows device names (`CON`,
 `_` prefix, and `-` plus the first 6 hex digits of the original's SHA-256 is
 appended. The hash keeps names that differ only in those characters (`A?B`,
 `A*B`) in separate directories, so pruning one addon's cache never touches
-another's. The Bun client replaced only `/`, `\`, `:` and NUL, which is why
-adoption recovers release ids instead of trusting directory names.
+another's.
 
 ## Commands
 
@@ -585,7 +526,6 @@ client's, except:
 | `login` | Approve this device in the browser and enable optional sync. |
 | `sync` | Fetch and apply queued changes for this device and report results. |
 | `logout` | Revoke this device credential and clear local sync state. |
-| `migrate` | New. Runs the TOML import and the marker adoption below on request. Also runs by itself on first start. Its result: `manifestPath`, `converted` (`from`, `to`, `written`), `notes`, `adopted` (`name`, `target`, `how`: `cache` or `fallback`, `releaseId`, `version`, `folders`, `previous`), `skipped`, `conflicts` and `unmarked` (per target). |
 
 Running `wowget` without arguments prints command help. `--json` keeps the
 result shapes. Fields that came from state rows come from markers now;
@@ -597,101 +537,24 @@ it today; `--force` installing a folder whose flavor check is `unknown` and
 taking over a folder another addon owns; `target:absent` events for targets
 not on this machine; exit codes 0, 1 and 2.
 
-### First start after the Bun client
+### Coming from the Bun client
 
-1. TOML import (above).
-2. Adoption, for every manifest addon on every target on this machine. The
-   new client cannot read `state.db`, which recorded the exact folders, so it
-   uses the download cache instead. The Bun client keeps the zips of every
-   target's active and previous install there, in the layout the new client
-   keeps (`<cache>/<addon, lower-case>/<release id>/<zip>`, same cache
-   directory on each platform).
-   1. For each cached release of the addon, list the addon folders its zip
-      produces, with the installer's normalisation.
-   2. **Identify the installed archive by content, per target.** A candidate
-      matches when its folders all exist on the target without a marker and
-      every file the zip extracts into them exists on disk with the same
-      SHA-256. Releases of one addon usually produce the same folder set, so
-      folder names alone cannot tell the active release from the previous
-      one; file contents can, since WoW writes saved variables to `WTF/`, not
-      into addon folders. Each target is checked on its own, because targets
-      of different flavors can have different releases installed. Exactly one
-      matching candidate is adopted. None, or more than one with identical
-      files, goes to step 4.
-   3. **Recover the release id.** The Bun client's cache directory name is
-      the release id with `/`, `\`, `:` and NUL replaced by `_`, so it is not
-      always the id itself.
-      - `url:` sources: the release id is the zip's SHA-256, computed.
-      - `github:` and `wowi:` sources: resolve the source with
-        `pin` set to the directory name, and with the manifest's `pin` when
-        the addon has one. A result whose download has the cached zip's
-        filename and checksum gives the release id.
-      - Otherwise (no match, or the service unreachable) the marker gets
-        `releaseId: "unknown"`, with the identified folders and SHA-256, so
-        only the version label is missing and the next `update` writes a real
-        marker.
+The client does not migrate a Bun installation. It does not read the Bun
+client's `wowget.toml` or `state.db`, and it has no `migrate` command. Someone
+moving from the Bun client:
 
-      Write markers with the folder list and the zip's SHA-256. Set
-      `previous` to another cached release of the addon when one exists, with
-      its release id recovered the same way, so `rollback` keeps working.
-   4. With no identified archive (the cache was cleaned, files were changed
-      by hand, or two cached zips are identical), fall back to the folders a
-      registry entry or a resolve of the source names, and write markers with
-      `releaseId: "unknown"`. `outdated` reports such addons as `outdated`,
-      and the next `update` reinstalls them and writes a real marker. Folders
-      an older release used and the current one does not are not found this
-      way; step 5 shows them.
-   5. A folder two addons would claim is left without a marker and reported.
-   Pins are kept, since they live in the manifest.
-3. Rollback history beyond the cached `previous` zip is lost, because it lived
-   in `state.db`.
-4. The result lists what was converted and adopted, and how (cache or
-   fallback), and then, per target, every folder still without a marker, so
-   leftovers of older releases are visible and `reconcile` can handle them.
-   `migrate --json` prints it.
+1. installs the new client, whose installers replace the Bun binary (see
+   "Installers");
+2. runs `wowget init`, which writes `wowget.json` with the targets it finds,
+   then `wowget reconcile --adopt`, which matches the folders the Bun client
+   installed against the registry and their TOC fields, adds them to the
+   manifest and installs the latest release over them with markers;
+3. adds what `reconcile` cannot identify, `url:` sources and pins by hand.
 
-Implementation notes:
-
-- "First start" is per machine: adoption runs by itself when
-  `<state>/migration.json` does not exist and either a TOML manifest is being
-  converted or the Bun client's `state.db` exists (its existence is checked;
-  it is never read). A finished adoption writes `migration.json`. The TOML
-  import runs whenever its conditions hold. The automatic run takes the write
-  lock, also before `list`, reports on stderr so that `--json` output stays as
-  it is, and does not run before `migrate`, `self-update`, help or
-  `--version`. A failed TOML import stops the command; a failed adoption is a
-  warning that names `wowget migrate`.
-- Cached zips are looked for under the Bun client's addon directory name
-  (`/`, `\`, `:` and NUL replaced by `_`) and this client's. A recovered
-  release id whose cache path differs from where the Bun client put the zip
-  (the sanitising rules differ, see "Installer") moves the zip to the path
-  this client computes, so `rollback` and cache pruning find it.
-- Release id recovery also asks for the latest release when the addon is not
-  pinned: a directory name the Bun client had to change (a tag such as
-  `bundle/v1.2`) resolves to nothing, while the installed release is often
-  still the latest one. Every recovery needs a matching filename and a
-  matching checksum (SHA-256 or MD5); a result with neither checksum leaves
-  the id `unknown`, since assets without a version in their name would
-  otherwise match any release.
-- Identification is by the SHA-256 of every file the zip extracts into its
-  folders; extra files on disk, such as the marker, do not count against it.
-  So a release that only adds files to an older one matches where the older
-  one is installed too: of several matches, the one whose files include all
-  the others' is taken, and only matches that no single one covers go to
-  step 4.
-- `previous` is the newest other cached release, and only when its release id
-  is recovered: `rollback` finds the zip by its release id, which `unknown`
-  does not name.
-- The fallback of step 4 takes the registry entry's folders that are on the
-  target without a marker, else the folder set of the newest cached zip when
-  all of its folders are there (files changed by hand). A resolve adds no
-  folders the registry does not have, since the service takes them from it,
-  so it is not asked. Fallback markers have `filename: "unknown"` and no
-  `sha256`.
-- An addon with no folders found on a target is listed under `skipped`, as is
-  one whose folders are all claimed by another addon too. When a claimed
-  folder is dropped from a cache-identified install, the rest is adopted as a
-  fallback, since its folders no longer match the archive.
+When a command finds no manifest and a `wowget.toml` exists in the same
+directory, its `not_found` error says that the file is not read and names
+`init` and `reconcile --adopt`. The Bun client's `state.db` stays until the
+user removes it; `doctor --clean` prunes its cache.
 
 ## Optional device sync
 
@@ -838,7 +701,7 @@ Keep tokens out of URLs, logs, and command output.
    Integrity events on Windows and record the results.
 1. **Core CLI** against a development deployment of the service (service
    phase 1): manifest, markers, installer, `url:` sources, and every command
-   that resolves. Include TOML import and marker adoption. It runs beside the
+   that resolves. It runs beside the
    Bun client with its own install root and `WOWGET_API_URL`.
 2. **Search** against service phase 2. `suggest` keeps the GitHub issue flow.
 3. **Account-free release**: new signed packages and installers, the switch
