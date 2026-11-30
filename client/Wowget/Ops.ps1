@@ -1078,7 +1078,7 @@ function Invoke-WowgetRollback {
             throw (New-WowgetError 'not_found' "$($row.Target.Name): no previous install recorded for $($entry.Name).")
         }
         $p = $install.Previous
-        $zip = Get-WowgetCachedZipPath $ctx.CacheDir $entry.Name $p.ReleaseId $p.Filename
+        $zip = Get-WowgetCachedZipPath $ctx.CacheDir $entry.Name $install.Source $p.ReleaseId $p.Filename
         $label = if ($p.AddonVersion) { $p.AddonVersion } else { $p.ReleaseId }
         if (-not [System.IO.File]::Exists($zip)) {
             throw (New-WowgetError 'not_found' "$($row.Target.Name): cached zip for $($entry.Name) $label ($zip) is missing.")

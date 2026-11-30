@@ -26,11 +26,18 @@ function Get-WowgetAddonCacheDir {
     return [System.IO.Path]::Combine($CacheDir, (Get-WowgetSafeSegment $Addon.ToLowerInvariant()))
 }
 
-# Where a release's zip lives in the cache: "<cache>/<addon>/<releaseId>/<filename>".
+# Where a release's zip lives in the cache: "<cache>/<addon>/<releaseId>+<source hash>/<filename>". Two
+# sources can publish the same release id and file name, and a cached zip without a checksum is reused
+# as it is, so the release directory carries the first 16 hex digits of the SHA-256 of the source key.
 function Get-WowgetCachedZipPath {
-    param([Parameter(Mandatory)][string]$CacheDir, [Parameter(Mandatory)][string]$Addon, [Parameter(Mandatory)][string]$ReleaseId, [Parameter(Mandatory)][string]$Filename)
+    param(
+        [Parameter(Mandatory)][string]$CacheDir, [Parameter(Mandatory)][string]$Addon, [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$ReleaseId, [Parameter(Mandatory)][string]$Filename
+    )
+    $sourceSha = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes((Get-WowgetSourceKey $Source)))
+    $release = '{0}+{1}' -f (Get-WowgetSafeSegment $ReleaseId), [System.Convert]::ToHexString($sourceSha, 0, 8).ToLowerInvariant()
     $leaf = Get-WowgetSafeSegment ([System.IO.Path]::GetFileName($Filename.Replace('\', '/')))
-    return [System.IO.Path]::Combine((Get-WowgetAddonCacheDir $CacheDir $Addon), (Get-WowgetSafeSegment $ReleaseId), $leaf)
+    return [System.IO.Path]::Combine((Get-WowgetAddonCacheDir $CacheDir $Addon), $release, $leaf)
 }
 
 function Get-WowgetFileHash {
@@ -80,7 +87,7 @@ function Get-WowgetResolvedValue {
 # is deleted and fetched again.
 function Save-WowgetRelease {
     param([Parameter(Mandatory)][string]$Addon, [Parameter(Mandatory)]$Resolved, [Parameter(Mandatory)][string]$CacheDir, [scriptblock]$OnEvent)
-    $zipPath = Get-WowgetCachedZipPath $CacheDir $Addon $Resolved.ReleaseId $Resolved.Filename
+    $zipPath = Get-WowgetCachedZipPath $CacheDir $Addon $Resolved.Source $Resolved.ReleaseId $Resolved.Filename
     $expected = Get-WowgetResolvedValue $Resolved 'Sha256'
     if ($expected) { $expected = $expected.ToLowerInvariant() }
     $expectedMd5 = Get-WowgetResolvedValue $Resolved 'Md5'
@@ -337,9 +344,9 @@ function Remove-WowgetUnusedCache {
     $kept = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     foreach ($install in $Installs) {
         if ($null -eq $install) { continue }
-        [void]$kept.Add([System.IO.Path]::GetDirectoryName((Get-WowgetCachedZipPath $CacheDir $Addon $install.ReleaseId $install.Filename)))
+        [void]$kept.Add([System.IO.Path]::GetDirectoryName((Get-WowgetCachedZipPath $CacheDir $Addon $install.Source $install.ReleaseId $install.Filename)))
         if ($install.Previous) {
-            [void]$kept.Add([System.IO.Path]::GetDirectoryName((Get-WowgetCachedZipPath $CacheDir $Addon $install.Previous.ReleaseId $install.Previous.Filename)))
+            [void]$kept.Add([System.IO.Path]::GetDirectoryName((Get-WowgetCachedZipPath $CacheDir $Addon $install.Source $install.Previous.ReleaseId $install.Previous.Filename)))
         }
     }
     $removed = foreach ($dir in [System.IO.Directory]::GetDirectories($addonDir)) {

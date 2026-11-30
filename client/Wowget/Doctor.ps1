@@ -150,7 +150,7 @@ function Invoke-WowgetDoctor {
                 $issues.Add((New-WowgetIssue 'marker_mismatch' $target.Name $entry.Name -Folders (Get-WowgetLowerSorted @($own | ForEach-Object Folder)) -Message "$($target.Name) ($($entry.Name)): its folders carry different markers; run `"wowget update $($entry.Name) --force`" to reinstall it."))
             }
             if ($install.ReleaseId -ne 'unknown') {
-                $zip = Get-WowgetCachedZipPath $cacheDir $entry.Name $install.ReleaseId $install.Filename
+                $zip = Get-WowgetCachedZipPath $cacheDir $entry.Name $install.Source $install.ReleaseId $install.Filename
                 if (-not [System.IO.File]::Exists($zip)) {
                     $issues.Add((New-WowgetIssue 'missing_cached_zip' $target.Name $entry.Name -Path $zip -Message "$($target.Name) ($($entry.Name)): cached zip $zip is missing."))
                 }
@@ -181,9 +181,9 @@ function Invoke-WowgetDoctor {
         if ($null -eq $t.Path) { continue }
         foreach ($m in (Get-WowgetTargetMarkers $t.Path).Values) {
             if ($m.Status -ne 'ok') { continue }
-            [void]$kept.Add([System.IO.Path]::GetDirectoryName((Get-WowgetCachedZipPath $cacheDir $m.Marker.Addon $m.Marker.ReleaseId $m.Marker.Filename)))
+            [void]$kept.Add([System.IO.Path]::GetDirectoryName((Get-WowgetCachedZipPath $cacheDir $m.Marker.Addon $m.Marker.Source $m.Marker.ReleaseId $m.Marker.Filename)))
             $p = $m.Marker.Previous
-            if ($p) { [void]$kept.Add([System.IO.Path]::GetDirectoryName((Get-WowgetCachedZipPath $cacheDir $m.Marker.Addon $p.ReleaseId $p.Filename))) }
+            if ($p) { [void]$kept.Add([System.IO.Path]::GetDirectoryName((Get-WowgetCachedZipPath $cacheDir $m.Marker.Addon $m.Marker.Source $p.ReleaseId $p.Filename))) }
         }
     }
     $stale = @()

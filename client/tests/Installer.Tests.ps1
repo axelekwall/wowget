@@ -58,8 +58,8 @@ InModuleScope Wowget {
             $r = & $release 'v1' (New-WgAddonZipBytes @{ Addon = '' })
             $r.Filename = 'CON.zip'
             & $install $r 'A?B' | Out-Null
-            $zip = Get-WowgetCachedZipPath $dirs.Cache 'A?B' 'v1' 'CON.zip'
-            $zip | Should -Match 'a_b-[0-9a-f]{6}.+_CON\.zip-[0-9a-f]{6}$'
+            $zip = Get-WowgetCachedZipPath $dirs.Cache 'A?B' 'url:https://example.com/a.zip' 'v1' 'CON.zip'
+            $zip | Should -Match 'a_b-[0-9a-f]{6}.v1\+[0-9a-f]{16}.+_CON\.zip-[0-9a-f]{6}$'
             [System.IO.File]::Exists($zip) | Should -BeTrue
         }
 
@@ -68,7 +68,7 @@ InModuleScope Wowget {
             $result = & $install $r
             $result.Folders | Should -Be @('Addon', 'AddonData')
             Get-WgFolders $addons | Should -Be @('Addon', 'AddonData')
-            [System.IO.File]::Exists((Get-WowgetCachedZipPath $dirs.Cache 'Addon' 'v1' 'a-v1.zip')) | Should -BeTrue
+            [System.IO.File]::Exists((Get-WowgetCachedZipPath $dirs.Cache 'Addon' 'url:https://example.com/a.zip' 'v1' 'a-v1.zip')) | Should -BeTrue
             $marker = (Read-WowgetMarker ([System.IO.Path]::Combine($addons, 'AddonData'))).Marker
             $marker.Addon | Should -Be 'Addon'
             $marker.ReleaseId | Should -Be 'v1'
@@ -152,14 +152,15 @@ InModuleScope Wowget {
             $base = @{ Source = 'wowi:1'; ReleaseId = 'v1'; Version = '1'; Filename = 'a.zip'; FlavorVerified = $true; LocalPath = $null; Md5 = $null; AllowedHosts = $script:DownloadHosts; Note = $null }
             Get-WgErrorText { & $install ([pscustomobject]($base + @{ DownloadUrl = 'https://github.com/a/a.zip'; Sha256 = ('0' * 64) })) } | Should -Match 'Checksum mismatch'
             Get-WgErrorText { & $install ([pscustomobject]($base + @{ DownloadUrl = 'https://github.com/a/page.zip'; Sha256 = $null })) } | Should -Match 'awaiting approval'
-            [System.IO.Directory]::Exists([System.IO.Path]::Combine($dirs.Cache, 'addon', 'v1')) -and @([System.IO.Directory]::GetFiles([System.IO.Path]::Combine($dirs.Cache, 'addon', 'v1'))).Count | Should -BeFalse
+            $releaseDir = [System.IO.Path]::GetDirectoryName((Get-WowgetCachedZipPath $dirs.Cache 'Addon' 'wowi:1' 'v1' 'a.zip'))
+            [System.IO.Directory]::Exists($releaseDir) -and @([System.IO.Directory]::GetFiles($releaseDir)).Count | Should -BeFalse
             Get-WgFolders $addons | Should -Be @()
         }
 
         It 'deletes a corrupt cached zip and downloads it again' {
             $bytes = New-WgAddonZipBytes @{ Addon = '' }
             $script:WgRoutes['https://github.com/a/a.zip'] = @{ StatusCode = 200; Body = $bytes }
-            $cached = Get-WowgetCachedZipPath $dirs.Cache 'Addon' 'v1' 'a.zip'
+            $cached = Get-WowgetCachedZipPath $dirs.Cache 'Addon' 'github:a/a' 'v1' 'a.zip'
             [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($cached))
             [System.IO.File]::WriteAllText($cached, 'garbage')
             $r = [pscustomobject]@{ Source = 'github:a/a'; ReleaseId = 'v1'; Version = '1'; Filename = 'a.zip'; DownloadUrl = 'https://github.com/a/a.zip'; FlavorVerified = $true; LocalPath = $null; Sha256 = $null; Md5 = $null; AllowedHosts = $script:DownloadHosts; Note = $null }
@@ -218,16 +219,28 @@ InModuleScope Wowget {
         BeforeEach { $dirs = New-WgTestDirs }
         AfterEach { Remove-WgTestDirs $dirs }
 
-        It 'keeps the current and previous releases and deletes the rest' {
-            foreach ($id in 'v1', 'v2', 'v3') {
-                $path = Get-WowgetCachedZipPath $dirs.Cache 'Addon' $id "a-$id.zip"
-                [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($path))
-                [System.IO.File]::WriteAllText($path, 'x')
+        It 'keeps the current and previous releases of the installed source and deletes the rest' {
+            $cached = @{}
+            foreach ($key in 'github:a/Addon|v1', 'github:a/Addon|v2', 'github:a/Addon|v3', 'github:fork/Addon|v3') {
+                $source, $id = $key.Split('|')
+                $cached[$key] = Get-WowgetCachedZipPath $dirs.Cache 'Addon' $source $id "a-$id.zip"
+                [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($cached[$key]))
+                [System.IO.File]::WriteAllText($cached[$key], 'x')
             }
-            $installs = @([pscustomobject]@{ ReleaseId = 'v3'; Filename = 'a-v3.zip'; Previous = [pscustomobject]@{ ReleaseId = 'v2'; Filename = 'a-v2.zip' } })
+            $old = [System.IO.Path]::Combine($dirs.Cache, 'addon', 'v3', 'a-v3.zip')
+            [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($old))
+            [System.IO.File]::WriteAllText($old, 'x')
+            $installs = @([pscustomobject]@{ Source = 'github:A/addon'; ReleaseId = 'v3'; Filename = 'a-v3.zip'; Previous = [pscustomobject]@{ ReleaseId = 'v2'; Filename = 'a-v2.zip' } })
             $removed = @(Remove-WowgetUnusedCache -CacheDir $dirs.Cache -Addon 'Addon' -Installs $installs)
-            $removed.Count | Should -Be 1
-            (Get-WgFolders ([System.IO.Path]::Combine($dirs.Cache, 'addon'))) | Should -Be @('v2', 'v3')
+            $removed.Count | Should -Be 3
+            ($cached.Keys | Where-Object { [System.IO.File]::Exists($cached[$_]) } | Sort-Object) | Should -Be @('github:a/Addon|v2', 'github:a/Addon|v3')
+            [System.IO.File]::Exists($old) | Should -BeFalse
+        }
+
+        It 'keys a release by its source, with GitHub owner and repo case-insensitive' {
+            $a = Get-WowgetCachedZipPath $dirs.Cache 'Foo' 'github:original/Foo' 'v1' 'Foo.zip'
+            $a | Should -Not -Be (Get-WowgetCachedZipPath $dirs.Cache 'Foo' 'github:fork/Foo' 'v1' 'Foo.zip')
+            $a | Should -Be (Get-WowgetCachedZipPath $dirs.Cache 'Foo' 'github:Original/foo' 'v1' 'Foo.zip')
         }
     }
 }
