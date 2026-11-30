@@ -130,12 +130,16 @@ try {
     [System.IO.File]::WriteAllBytes($oldBinary, $oldBytes)
     [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($manifestPath))
     [System.IO.File]::WriteAllText($manifestPath, '{ "version": 1, "targets": {}, "addons": [] }')
-    $removed = & $uninstall $environment
+    $uninstallEnv = @{} + $environment
+    # macOS and Linux: the uninstaller finds the install root through the launcher, as it must when
+    # WOWGET_INSTALL_DIR was set only for the install.
+    if (-not $IsWindows) { $uninstallEnv['WOWGET_INSTALL_DIR'] = $null }
+    $removed = & $uninstall $uninstallEnv
     Assert-That ($removed.Exit -eq 0) 'the uninstaller runs' $removed.Output
     Assert-That (-not (Test-Path -LiteralPath $launcherPath) -and -not (Test-Path -LiteralPath $oldBinary)) 'the uninstaller removes the launcher and the earlier binary' $removed.Output
     Assert-That (-not (Test-Path -LiteralPath $root) -and -not (Test-Path -LiteralPath $stateDir)) 'the uninstaller removes the install root and the state directory' $removed.Output
     Assert-That ((Test-Path -LiteralPath $manifestPath) -and $removed.Output -match 'Kept your manifest') 'the uninstaller keeps the manifest' $removed.Output
-    $purge = @{} + $environment
+    $purge = @{} + $uninstallEnv
     $purge['WOWGET_REMOVE_MANIFEST'] = '1'
     $removed = & $uninstall $purge
     Assert-That ($removed.Exit -eq 0 -and -not (Test-Path -LiteralPath $manifestPath)) 'the uninstaller removes the manifest with WOWGET_REMOVE_MANIFEST=1' $removed.Output

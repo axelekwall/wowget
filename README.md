@@ -167,10 +167,12 @@ curl -fsSL https://github.com/axelekwall/wowget/releases/latest/download/uninsta
 $env:WOWGET_REMOVE_MANIFEST = '1'; irm https://github.com/axelekwall/wowget/releases/latest/download/uninstall.ps1 | iex
 ```
 
-If you had set `WOWGET_INSTALL_DIR`, `WOWGET_STATE_DIR`, `WOWGET_CACHE_DIR` or
-`WOWGET_MANIFEST` for wowget, set them the same way for the uninstaller. It
-deletes an overridden state or cache directory only when the directory is
-named `wowget`, and otherwise says what it left.
+If you had set `WOWGET_STATE_DIR`, `WOWGET_CACHE_DIR` or `WOWGET_MANIFEST` for
+wowget, set them the same way for the uninstaller. Since such a directory may
+hold other things, it deletes only the files wowget writes in a
+`WOWGET_STATE_DIR` and leaves a `WOWGET_CACHE_DIR` for you to delete. It finds
+an install root moved with `WOWGET_INSTALL_DIR` through the launcher, so that
+one need not be set again.
 
 ## Usage
 

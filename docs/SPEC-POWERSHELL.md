@@ -230,19 +230,26 @@ Implementation notes:
 `uninstall.ps1` and `uninstall.sh`, published with each release and run the
 same way as the installers, remove this client and the Bun client:
 
-- the launcher, `app/`, `runtime/`, `current` and `previous` (only from a root
-  that holds `current`), unfinished `.install-*` directories, and the install
-  root and `bin` when they are left empty; on Windows the `<root>\bin` user
-  PATH entry, and the Bun client's PATH entry for a `WOWGET_INSTALL_DIR` that
-  holds `wowget.exe`;
+- the launcher, `app/`, `runtime/` and `previous`, unfinished `.install-*`
+  and `.update-*` directories, then `current` once the rest is gone, so an
+  interrupted run can be repeated; the install root and `bin` when left
+  empty. All of it only from a root whose `current` names two versions. The
+  root is `WOWGET_INSTALL_DIR`, else the one the launcher names (the `root=`
+  line of the sh launcher; on Windows the user PATH entry holding
+  `wowget.cmd`), else the default. On Windows the `<root>\bin` and
+  `%LOCALAPPDATA%\wowget\bin` user PATH entries go; a Bun client's custom
+  `WOWGET_INSTALL_DIR` on the PATH is reported and left, since it may hold
+  other programs;
 - the Bun client's binary: `wowget.exe`, `wowget.exe.old` and
   `.wowget.exe.new-*` in `<root>\bin` or `<root>` on Windows, and a Mach-O or
   ELF `~/.local/bin/wowget` or `<root>/wowget` on macOS and Linux;
-- the state and cache directories of both clients (the Bun client's
-  `state.db` with them; on Windows it sits in `%LOCALAPPDATA%\wowget`).
-  A directory from `WOWGET_STATE_DIR` or `WOWGET_CACHE_DIR` is deleted only
-  when it is the default or is named `wowget`, so a variable naming a shared
-  directory never empties it;
+- the default state and cache directories of both clients as a whole (the
+  Bun client's `state.db` with them; on Windows it sits in
+  `%LOCALAPPDATA%\wowget`), unless the manifest lives in one. A
+  `WOWGET_STATE_DIR` may be shared, so only the files wowget writes there go
+  (`state.db*`, `contributions.json`, `wowget.lock`); a `WOWGET_CACHE_DIR` is
+  reported and left. A leading `~` in these variables is expanded, as the
+  client does;
 - the manifest (`wowget.json` and `wowget.toml`, or `WOWGET_MANIFEST`) only
   with `WOWGET_REMOVE_MANIFEST=1`. A symlinked manifest loses only the link.
 
