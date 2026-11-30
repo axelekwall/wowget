@@ -66,8 +66,17 @@ Wowget/               the PowerShell module (see "Code layout")
 registry.json         snapshot of the service registry, the offline fallback
 runtime.json          pinned runtime version, URLs and SHA-256 per platform
 wowget.ps1            entry point
+release-public-key.txt  the release public key (see "Release signature")
+launchers/            wowget.cmd and wowget.sh, which the installers copy
 LICENSE, THIRD-PARTY-NOTICES.txt
 ```
+
+`client/build-release.ps1 -Version <v> -RegistryJson <file>` builds the zip,
+its `.sha256` and `.sig`, and the installers with the public key filled in.
+`registry.json` is the file passed, a `/v1/registry` document; the release
+workflow builds it from `registry/addons.toml` with the service's
+`scripts/build-registry.ts`, which makes the document the service serves. The launchers ship in the verified zip so
+that the installers stay small and carry no copy of them.
 
 The release also publishes `wowget-<version>.zip.sha256`,
 `wowget-<version>.zip.sig`, `install.ps1` and `install.sh`. Nothing is
@@ -85,8 +94,18 @@ push code to clients:
 - The release workflow signs the zip's SHA-256 with an ECDSA P-256 key
   (`ECDsa.SignHash`, DER encoding of the signature in `.sig`). The private key
   is a GitHub Actions secret used only by the release job.
-- The public key is a constant in the module and in both installers.
-  Self-update refuses a zip whose signature does not verify with it.
+- The public key is defined once, in `client/release-public-key.txt` (base64
+  SubjectPublicKeyInfo). The build script copies it into the zip, where the
+  module reads it from the app directory, and fills it into both installers.
+  Self-update refuses a zip whose signature does not verify with it. Until the
+  maintainer creates the key, the file holds a placeholder, and the build
+  script refuses to build. The build script also refuses a signing key that
+  does not belong to that public key.
+- `install.ps1` runs in Windows PowerShell 5.1, whose .NET Framework lacks
+  `ImportSubjectPublicKeyInfo`, so it verifies through CNG (`ECDsaCng` with
+  the key as an `ECCPUBLICBLOB` and the DER signature converted to r||s).
+  `install.sh` verifies with `openssl dgst -sha256 -verify`, so it needs
+  `openssl`, as well as `curl`, `unzip` and `tar`.
 - The first install trusts the installer script fetched over HTTPS from this
   repository. Every later update is checked against the key that install put
   on disk.
@@ -104,7 +123,15 @@ push code to clients:
 | Active versions | `<root>\current` (one line: `<app version> <runtime version>`) | `<root>/current` |
 | Launcher | `<root>\bin\wowget.cmd`, on the user PATH | `~/.local/bin/wowget` |
 
-`WOWGET_INSTALL_DIR` overrides the install root, as today.
+`WOWGET_INSTALL_DIR` overrides the install root. For the Bun client it named
+the directory of the binary, so the installers also remove a Bun binary found
+directly in it. Self-update and the installers also write `<root>/previous`
+with the line `current` held before a switch to another app version; the
+clean-up keeps the versions both name. It runs only while the command holds
+the write lock, and it keeps directories changed in the last hour, since an
+installer (which takes no lock) may be about to switch to them. It also
+removes the `.update-*` and `.install-*` directories that interrupted runs
+left in the root.
 
 ### Launchers
 
@@ -119,7 +146,10 @@ for /f "usebackq tokens=1,2" %%a in ("%~dp0..\current") do (set "APP=%%a" & set 
 ```
 
 macOS and Linux, `wowget` (`sh`): reads the two words from `current` the same
-way and `exec`s the runtime.
+way and `exec`s the runtime. The install root is written into it at install
+time, since `~/.local/bin` is outside the root. On Linux it sets
+`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` when no `libicuuc.so*` is found in
+the usual library directories and the variable is not set already.
 
 - The launchers never change after install. Both versions come from
   `current`, which self-update replaces in one atomic write, so the app and the
@@ -162,6 +192,26 @@ way and `exec`s the runtime.
    opt out during install or later. The installer accepts
    `WOWGET_CATALOGUE_CONTRIBUTIONS=off` to save an opt-out before enrollment.
 
+Implementation notes:
+
+- The opt-out is `<state>/contributions.json`,
+  `{ "version": 1, "catalogueContributions": "off" }`, in the machine state
+  directory of "Locations" (`WOWGET_STATE_DIR` when set). Phase 4 reads it.
+- `install.sh` sets `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` for its own run of
+  the runtime when libicu is missing, and says so.
+- The Bun client's `~/.local/bin/wowget` is replaced by the launcher, which is
+  written to the same path; the installer reports it when the old file was a
+  Mach-O or ELF binary.
+- `WOWGET_DOWNLOAD_BASE` and `WOWGET_RUNTIME_BASE` fetch the release files and
+  the runtime archive from another URL or a local directory (`file:` URLs);
+  the signature and the SHA-256 are checked all the same, so they weaken
+  nothing. `WOWGET_SKIP_PATH=1` leaves PATH alone. The smoke test
+  (`client/tests/smoke-install.ps1`, in CI on all three platforms) uses them
+  to install a release signed with a throwaway key from local files into a
+  temporary root, then runs `wowget --version` and help through the launcher
+  and checks that a tampered zip is refused. On Windows it runs `install.ps1`
+  in Windows PowerShell 5.1, as `irm | iex` does.
+
 ### Self-update
 
 `wowget self-update [--check] [--force]`:
@@ -183,6 +233,11 @@ way and `exec`s the runtime.
 6. The next run of any command removes app and runtime directories that are
    neither current nor the previous version.
 
+Implementation notes: tar.gz runtimes are extracted with `System.Formats.Tar`,
+which keeps file modes; the release download hosts are those of "Sources"
+without WoWInterface. A development copy (version `0.0.0-dev`) or a module not
+under `<root>/app/<version>/` refuses to self-update with a `usage` error.
+
 Only data files and archives from Microsoft and from this project's releases
 are written. No executable built by the project exists, so Smart App Control
 has nothing to block. Scripts are not locked while they run, so the update
@@ -190,10 +245,16 @@ works while wowget runs.
 
 ### Size and speed
 
-- First install: about 110 MB download on Windows, 70 MB on macOS. Updates
-  that keep the runtime: the app zip, a few hundred KB.
-- PowerShell starts in roughly 0.3–0.6 s. Every command pays it once. Measure
-  in phase 0 and record the numbers here.
+- First install: about 110 MB download on Windows (the 7.6.10 `win-x64` zip
+  is 109.6 MB), 70 MB on macOS (68.1 MB for `osx-arm64`). Updates that keep
+  the runtime: the app zip, a few hundred KB.
+- Startup, measured in phase 0 on Windows 11 (see "Phase 0 results"): a
+  `wowget --version` round trip through `wowget.cmd`, which imports the module,
+  takes 0.40–0.44 s warm (median 0.41–0.42 s over 10 runs) and 0.46 s for
+  the first run of a session. The very first start after extraction took
+  2.2 s. A bare `pwsh -NoProfile -Command 'exit 0'` takes 0.19 s, so cmd,
+  the script and the module import add about 0.22 s. Every command pays this
+  once.
 
 ## Code layout
 
@@ -201,26 +262,40 @@ works while wowget runs.
 client/
   Wowget/
     Wowget.psd1, Wowget.psm1     module manifest and loader
-    Paths.ps1                    locations, env overrides, game directory candidates
+    Errors.ps1                   the WowgetError class and its codes
+    Fs.ps1                       atomic writes through symlinks, JSON text, the lock
+    Paths.ps1                    locations, env overrides, game directory detection
     Manifest.ps1                 read, validate, write wowget.json
-    TomlImport.ps1               one-time TOML manifest conversion
     Markers.ps1                  read and write .wowget.json markers
-    Api.ps1                      wowget service client (resolve, registry, search, version, suggestions)
+    Api.ps1                      wowget service client (resolve, registry)
     Http.ps1                     one Invoke-WowgetHttp function; the only network call site
     UrlSource.ps1                url: sources
     Zip.ps1                      extraction and addon-folder normalisation
     Flavor.ps1                   flavors, TOC parsing, folderSupportsFlavor
     Installer.ps1                download cache, stage, swap, rollback, uninstall
     Ops.ps1                      one function per command, returns objects
+    Search.ps1                   search over /v1/search, and suggest
     Reconcile.ps1, Doctor.ps1    as today, over markers
     Sync.ps1                     explicit device sync and operation receipts
     DeviceAuth.ps1               browser approval and local device credential
     SelfUpdate.ps1
     Cli.ps1                      argument parsing, formatting, --json, exit codes
   wowget.ps1                     entry point: imports the module, calls Cli
-  tests/                         Pester 5 tests, mirroring the module
+  runtime.json                   pinned runtime version, URLs and SHA-256 per platform
+  tests/                         Pester 5 tests, mirroring the module; run.ps1 runs them
+                                 (and PSScriptAnalyzer with -Lint)
   install.ps1, install.sh
+  launchers/                     wowget.cmd and wowget.sh
+  build-release.ps1              builds the release zip, checksum, signature and installers
+  release-public-key.txt         the release public key
 ```
+
+`Errors.ps1` and `Fs.ps1` are not in the first plan: the error class must load
+before every file that throws it, and the write and lock helpers are shared by
+the manifest, the markers and the url: source records. `Search.ps1` keeps the
+two service-backed commands out of `Ops.ps1`, which holds the commands of
+phase 1. `/v1/version` is read by
+`SelfUpdate.ps1`, its only user.
 
 Rules carried over from the Bun client:
 
@@ -233,7 +308,9 @@ Rules carried over from the Bun client:
   `zip`, `flavor`, `conflict`, `locked`, `source`, `io`. Service errors map
   to them: `rate_limited` to `rate_limited` (the message gives the
   `Retry-After` time), `upstream` and a per-item `flavor` or `source` result to
-  `source` or `flavor` for that row, anything else to `network`.
+  `source` or `flavor` for that row, anything else to `network`. A per-item
+  `not_found` or `bad_request` (an unknown repository or pin) is also `source`
+  for that row, since it says nothing about the network.
 - `Http.ps1` is the only file that calls `Invoke-WebRequest`. Tests replace
   it with a fake through a module-scoped variable, the same role `fakeFetch`
   plays today.
@@ -315,44 +392,6 @@ There is no database. `state.db` from the Bun client is not read.
   equal what was meant; otherwise the previous file is restored and the write
   fails, as today.
 
-### TOML import
-
-The first command converts a TOML manifest when either:
-
-- the manifest path, from `--manifest`, `WOWGET_MANIFEST` or the default,
-  ends in `.toml`; or
-- the default path (`wowget.json`) does not exist and `wowget.toml` exists in
-  the same directory.
-
-The reader accepts every TOML 1.0 document `Bun.TOML.parse` accepts that holds
-the manifest's value types, since users may have edited the file by hand:
-
-- basic and literal strings, single-line and multi-line, with every escape TOML
-  defines;
-- integers, floats and booleans (read, then rejected by validation where the
-  manifest wants a string, as today);
-- arrays over several lines with trailing commas, inline tables, dotted and
-  quoted keys, standard tables and arrays of tables, comments.
-
-Dates and times are a `manifest` error naming the line, since no manifest key
-takes one. The reader is a separate file (`TomlImport.ps1`) used only here,
-tested against every TOML file in the repository's test fixtures and against
-the TOML test suite's valid cases for the types above.
-
-Conversion:
-
-- Resolves symlinks first and writes `wowget.json` next to the resolved TOML
-  file, so a manifest kept in a dotfiles repository is converted inside that
-  repository. The TOML file is left untouched.
-- When the TOML path was a symlink, also creates a `wowget.json` symlink next
-  to that link, pointing at the new file, on macOS and Linux. On Windows,
-  where creating a symlink needs Developer Mode or administrator rights, it
-  prints the path to point `WOWGET_MANIFEST` at instead.
-- When `--manifest` or `WOWGET_MANIFEST` named the `.toml` file, the command
-  runs on the converted manifest and tells the user to point the flag or
-  variable at the `.json` file from now on.
-- Prints that comments were dropped and that the old file can be deleted.
-
 ### Markers (`.wowget.json`)
 
 wowget writes one marker into every addon folder it installs:
@@ -384,7 +423,8 @@ wowget writes one marker into every addon folder it installs:
   folder's marker. The other addon then counts the folder as missing, which
   matches today's "displaced" rule.
 - `previous` holds the install that this one replaced, so `rollback` can find
-  its zip in the cache. One level of history, as `rollback` uses today.
+  its zip in the cache. One level of history, as `rollback` uses today. A
+  reinstall of the same release (a repair) keeps the marker's `previous`.
 - Folders without a marker are unmanaged: `reconcile` lists them, `update`
   and `remove` never touch them. Folders starting with `Blizzard_` are
   ignored.
@@ -394,7 +434,9 @@ wowget writes one marker into every addon folder it installs:
   machine, or through an externally edited manifest. `doctor` reports it as
   an issue (`orphan_marker`), naming the folders. `remove <name> -t <target>`
   also accepts such a name and deletes its folders. Nothing deletes them
-  without being asked.
+  without being asked. `remove` and `target remove` on a target not on this
+  machine therefore change only the manifest, with a `target:absent` event;
+  there is no state row to forget.
 - WoW ignores files in addon folders it does not know. Copying an addon
   folder to another machine carries its marker, which is correct.
 
@@ -403,7 +445,9 @@ wowget writes one marker into every addon folder it installs:
 Commands that write take an exclusive lock on `<state>/wowget.lock`
 (`[IO.File]::Open` with `FileShare.None`), so two wowget processes never
 install at once. A second process waits up to 10 seconds, then fails with a
-`locked` error naming the lock file.
+`locked` error naming the lock file. Every command except `list`,
+`target list`, help and `--version` takes it; `outdated` does because
+url: sources write the cache.
 
 ## Sources
 
@@ -452,6 +496,16 @@ The steps of SPEC-MVP.md, "Installer", with markers in place of state rows:
 Uninstall removes the folders whose marker names the addon. Cache pruning keeps
 the zips named by current markers and their `previous` entries.
 
+Each cache path segment (the addon name in lower case, the release id, the
+filename) must be a valid file name on every platform. A segment is used as it
+is when it already is one. Otherwise `<>:"/\|?*`, control characters and
+trailing dots and spaces become `_`, reserved Windows device names (`CON`,
+`PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, with any extension) get a
+`_` prefix, and `-` plus the first 6 hex digits of the original's SHA-256 is
+appended. The hash keeps names that differ only in those characters (`A?B`,
+`A*B`) in separate directories, so pruning one addon's cache never touches
+another's.
+
 ## Commands
 
 For the non-TUI commands, names, flags, outputs and exit codes stay as the Bun
@@ -460,19 +514,18 @@ client's, except:
 | Command | Change |
 |---|---|
 | `init`, `target *` | Write JSON. Otherwise unchanged. |
-| `add <source \| name>` | Bare names resolve against the service registry (snapshot when offline). |
+| `add <source \| name>` | Bare names resolve against the service registry (snapshot when offline). `add wowi:<id>` without `--name` takes the name of the registry entry with that source, else `wowi-<id>`, since the service does not return the WoWInterface title. |
 | `list` | Reads markers. |
 | `outdated`, `update`, `install` | One `/v1/resolve` request per batch instead of per-addon lookups. |
 | `pin`, `unpin`, `rollback` | Pins in the manifest as today; rollback reinstalls `previous` from the cache. `pin <name>` without a release on an install whose marker says `releaseId: "unknown"` is a `usage` error asking for a release or an `update` first. |
-| `search` | `GET /v1/search`. `--github` stays. `--refresh` is accepted and ignored with a note, since the catalogue lives on the service. |
+| `search` | `GET /v1/search`. `--github` stays. `--refresh` is accepted and ignored with a note, since the catalogue lives on the service. `--limit` is at most 50, the service's cap; more is a `usage` error. Rows are marked `inManifest` by comparing sources case-insensitively, as today. |
 | `suggest [name...]` | Until the service's suggestion queue exists (service phase 3), unchanged: opens the prefilled GitHub issue of SPEC-REGISTRY-SUGGEST.md. Afterwards it sends the manifest addons the registry lacks to `POST /v1/suggestions` and prints the result, with no browser and no GitHub account; `--print` lists what would be sent and sends nothing. |
-| `reconcile [--adopt]` | Unmanaged folders (no marker) are grouped and matched as today: registry `folders`, then TOC IDs (`X-GitHub`, `X-GitHub-Repo`, `X-Repository`, `X-Website`, `X-WoWI-ID`, and the `X-Curse-*` fields that only mark an addon as CurseForge). Matching runs on the device using the registry snapshot and local TOC IDs. Unmanaged folder names stay local, so the old WoWInterface catalogue-based guess is dropped. `--adopt` writes markers. |
-| `doctor [--clean]` | Adds marker checks: unparseable markers, an install whose folders disagree, orphaned markers. Keeps the `portable_target` hints. `--clean` prunes the cache. |
+| `reconcile [--adopt]` | Unmanaged folders (no marker) are grouped and matched as today: registry `folders`, then TOC IDs (`X-GitHub`, `X-GitHub-Repo`, `X-Repository`, `X-Website`, `X-WoWI-ID`, and the `X-Curse-*` fields that only mark an addon as CurseForge). Matching runs on the device using the registry snapshot and local TOC IDs. Unmanaged folder names stay local, so the old WoWInterface catalogue-based guess is dropped. `--adopt` writes markers. A group with no source whose TOCs carry `X-Curse-*` fields gets `curseforge: true` and shows "CurseForge only". `--adopt` installs the latest release over the folders, as today, so the markers name a real release; it needs the service. |
+| `doctor [--clean]` | Adds marker checks: unparseable markers, an install whose folders disagree, orphaned markers. Keeps the `portable_target` hints. `--clean` prunes the cache. The issue kinds are `invalid_marker`, `marker_mismatch` (folders of one addon whose markers name different releases, sources or folder lists) and `orphan_marker` (with `folders`). `missing_cached_zip` is not reported for `releaseId: "unknown"`, which names no zip. `stale_cache` covers release directories that no marker on a target on this machine names as current or previous. |
 | `self-update [--check] [--force]` | See "Self-update". |
 | `login` | Approve this device in the browser and enable optional sync. |
 | `sync` | Fetch and apply queued changes for this device and report results. |
 | `logout` | Revoke this device credential and clear local sync state. |
-| `migrate` | New. Runs the TOML import and the marker adoption below on request. Also runs by itself on first start. |
 
 Running `wowget` without arguments prints command help. `--json` keeps the
 result shapes. Fields that came from state rows come from markers now;
@@ -484,58 +537,24 @@ it today; `--force` installing a folder whose flavor check is `unknown` and
 taking over a folder another addon owns; `target:absent` events for targets
 not on this machine; exit codes 0, 1 and 2.
 
-### First start after the Bun client
+### Coming from the Bun client
 
-1. TOML import (above).
-2. Adoption, for every manifest addon on every target on this machine. The
-   new client cannot read `state.db`, which recorded the exact folders, so it
-   uses the download cache instead. The Bun client keeps the zips of every
-   target's active and previous install there, in the layout the new client
-   keeps (`<cache>/<addon, lower-case>/<release id>/<zip>`, same cache
-   directory on each platform).
-   1. For each cached release of the addon, list the addon folders its zip
-      produces, with the installer's normalisation.
-   2. **Identify the installed archive by content, per target.** A candidate
-      matches when its folders all exist on the target without a marker and
-      every file the zip extracts into them exists on disk with the same
-      SHA-256. Releases of one addon usually produce the same folder set, so
-      folder names alone cannot tell the active release from the previous
-      one; file contents can, since WoW writes saved variables to `WTF/`, not
-      into addon folders. Each target is checked on its own, because targets
-      of different flavors can have different releases installed. Exactly one
-      matching candidate is adopted. None, or more than one with identical
-      files, goes to step 4.
-   3. **Recover the release id.** The Bun client's cache directory name is
-      the release id with `/`, `\`, `:` and NUL replaced by `_`, so it is not
-      always the id itself.
-      - `url:` sources: the release id is the zip's SHA-256, computed.
-      - `github:` and `wowi:` sources: resolve the source with
-        `pin` set to the directory name, and with the manifest's `pin` when
-        the addon has one. A result whose download has the cached zip's
-        filename and checksum gives the release id.
-      - Otherwise (no match, or the service unreachable) the marker gets
-        `releaseId: "unknown"`, with the identified folders and SHA-256, so
-        only the version label is missing and the next `update` writes a real
-        marker.
+The client does not migrate a Bun installation. It does not read the Bun
+client's `wowget.toml` or `state.db`, and it has no `migrate` command. Someone
+moving from the Bun client:
 
-      Write markers with the folder list and the zip's SHA-256. Set
-      `previous` to another cached release of the addon when one exists, with
-      its release id recovered the same way, so `rollback` keeps working.
-   4. With no identified archive (the cache was cleaned, files were changed
-      by hand, or two cached zips are identical), fall back to the folders a
-      registry entry or a resolve of the source names, and write markers with
-      `releaseId: "unknown"`. `outdated` reports such addons as `outdated`,
-      and the next `update` reinstalls them and writes a real marker. Folders
-      an older release used and the current one does not are not found this
-      way; step 5 shows them.
-   5. A folder two addons would claim is left without a marker and reported.
-   Pins are kept, since they live in the manifest.
-3. Rollback history beyond the cached `previous` zip is lost, because it lived
-   in `state.db`.
-4. The result lists what was converted and adopted, and how (cache or
-   fallback), and then, per target, every folder still without a marker, so
-   leftovers of older releases are visible and `reconcile` can handle them.
-   `migrate --json` prints it.
+1. installs the new client, whose installers replace the Bun binary (see
+   "Installers");
+2. runs `wowget init`, which writes `wowget.json` with the targets it finds,
+   then `wowget reconcile --adopt`, which matches the folders the Bun client
+   installed against the registry and their TOC fields, adds them to the
+   manifest and installs the latest release over them with markers;
+3. adds what `reconcile` cannot identify, `url:` sources and pins by hand.
+
+When a command finds no manifest and a `wowget.toml` exists in the same
+directory, its `not_found` error says that the file is not read and names
+`init` and `reconcile --adopt`. The Bun client's `state.db` stays until the
+user removes it; `doctor --clean` prunes its cache.
 
 ## Optional device sync
 
@@ -682,11 +701,76 @@ Keep tokens out of URLs, logs, and command output.
    Integrity events on Windows and record the results.
 1. **Core CLI** against a development deployment of the service (service
    phase 1): manifest, markers, installer, `url:` sources, and every command
-   that resolves. Include TOML import and marker adoption. It runs beside the
+   that resolves. It runs beside the
    Bun client with its own install root and `WOWGET_API_URL`.
 2. **Search** against service phase 2. `suggest` keeps the GitHub issue flow.
 3. **Account-free release**: new signed packages and installers, the switch
    from the Bun client, README and AGENTS.md updated.
+
+### Phase 0 results (2026-11-21)
+
+A Windows 11 machine, driven from WSL2, with Smart App Control on and enforcing
+(`VerifiedAndReputablePolicyState` 1, `SmartAppControlState` On). macOS was
+not tested in this run.
+
+- **Runtime.** `PowerShell-7.6.10-win-x64.zip` (7.6.10 is the current 7.6
+  tag) matched the SHA-256 in the release asset's digest and in
+  `hashes.sha256`. Of its 658 files, 517 are executables and DLLs (2 `.exe`,
+  515 `.dll`), and `Get-AuthenticodeSignature` reports all 517 as `Valid`
+  (signers: .NET 410, Microsoft Corporation 63, Microsoft 3rd Party
+  Application Component 34, Microsoft Windows 7, .NET DAC 3). The archive was
+  downloaded without a Mark of the Web, as `install.ps1` will download it.
+- **Launcher.** The `wowget.cmd` above, unchanged, ran `wowget.ps1`, which
+  imported a module made of dot-sourced `.ps1` files. The script ran in
+  `FullLanguage` mode, so Smart App Control does not put unsigned scripts
+  in Constrained Language mode.
+- **Download.** `Invoke-WebRequest -MaximumRedirection 0
+  -SkipHttpErrorCheck` returns the 3xx response but also writes a
+  non-terminating "maximum redirection count" error, so the client calls it
+  with `-ErrorAction SilentlyContinue -ErrorVariable` and fails only when no
+  response came back. A GitHub release asset redirected once, from
+  `github.com` to `release-assets.githubusercontent.com`; a WoWInterface
+  download (`cdn.wowinterface.com/downloads/getfile.php`) answered 200
+  directly. A host outside the allowlist was refused before any request.
+  The allowlist keeps `objects.githubusercontent.com`, GitHub's earlier
+  asset host.
+- **Extraction, markers, manifest.** `System.IO.Compression.ZipFile` extracted
+  a 142-entry addon zip. A marker and a JSON manifest were written through
+  `[IO.File]::WriteAllText` with UTF-8 without BOM and `[IO.File]::Move`, and
+  read back with `ConvertFrom-Json`. `ConvertTo-Json` writes CRLF on Windows,
+  so the manifest writer normalises to LF.
+- **Release signature.** A zip signed with a throwaway P-256 key
+  (`ECDsa.SignHash`, DER) verified with `ECDsa.VerifyHash` and the public key
+  as base64 SubjectPublicKeyInfo; a different file with the same signature
+  did not.
+- **Code Integrity.** The `Microsoft-Windows-CodeIntegrity/Operational` log
+  had no events of any id (so none of 3033, 3034, 3076, 3077, 3089, 3118,
+  3119) between the start of the test and its end, which covered the
+  extraction, the signature check and every launcher run.
+- **Arguments.** Results through `wowget.cmd`:
+
+  | Argument | From `cmd.exe` | From PowerShell 5.1 and 7.6 |
+  |---|---|---|
+  | `url:https://x.test/a%20b.zip`, unquoted or quoted | unchanged | unchanged |
+  | `100%` | unchanged | unchanged |
+  | `%OS%` (a defined variable), unquoted or quoted | expanded to `Windows_NT` | expanded to `Windows_NT` |
+  | `a^b`, unquoted | `^` dropped | `^` dropped |
+  | `"a^b"`, quoted | unchanged | `^` dropped |
+  | `a?x=1&y=2`, quoted | unchanged | cut at `&`, cmd then runs `y` |
+
+  The launcher itself does not re-expand `%` in `%*`; the expansion and the
+  `^` and `&` handling come from the `cmd /c` that runs any `.cmd` file,
+  which PowerShell also uses and to which it passes arguments without spaces
+  unquoted. `%XX` escapes are safe unless they spell a defined variable
+  between two `%`. From PowerShell, an argument with `&` or `^` survives when
+  wrapped in double quotes inside single quotes
+  (`'"url:https://x.test/a?x=1&y=2"'`) or after `--%`. The README written in
+  phase 3 documents this for `url:` sources with query strings.
+- **Ctrl+C.** Not tested: the "Terminate batch job (Y/N)?" prompt needs an
+  interactive console, which this run did not have.
+- **Linux.** The `linux-x64` runtime aborts at start without libicu.
+  `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` makes it run, so `install.sh` and the
+  `sh` launcher are to set it when libicu is missing.
 
 Phases 0 to 3 are the vertical slice: feature parity with the Bun client
 except the TUI, with no accounts, sync or admin interface. It also produces
