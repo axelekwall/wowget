@@ -238,6 +238,72 @@ InModuleScope Wowget {
             (Read-WowgetManifest $dirs.Manifest).Addons.Count | Should -Be 0
         }
 
+        It 'updates every target of an addon, or none when a later target fails' {
+            $paths = New-WgManifest $dirs ([ordered]@{ era = 'classic'; forever = 'forever' })
+            [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v1' -Folders @{ Foo = '' })
+            [void](Invoke-WowgetAdd -Options (New-WgOptions $dirs) -Source 'github:a/Foo')
+            [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v2' -Folders @{ Foo = ''; FooData = '' })
+            $blocker = New-WgDir $dirs @('wow', 'forever', 'Interface', 'AddOns', 'FooData')
+            $before = [System.IO.File]::ReadAllText($dirs.Manifest)
+
+            $failed = Invoke-WowgetUpdate -Options (New-WgOptions $dirs)
+            $failed.addons.status | Should -Be @('error', 'error')
+            $failed.addons[0].error | Should -Match '^forever:'
+            Get-WgFolders $paths.era | Should -Be @('Foo')
+            $marker = (Read-WowgetMarker ([System.IO.Path]::Combine($paths.era, 'Foo'))).Marker
+            $marker.ReleaseId | Should -Be 'v1'
+            [System.IO.File]::ReadAllText([System.IO.Path]::Combine($paths.era, 'Foo', 'code.lua')) | Should -Be 'v1'
+            Get-WgFolders $paths.forever | Should -Be @('Foo', 'FooData')
+            [System.IO.File]::ReadAllText($dirs.Manifest) | Should -BeExactly $before
+            Get-WowgetCachedZipPath $dirs.Cache 'Foo' 'v1' $marker.Filename | Should -Exist
+
+            [System.IO.Directory]::Delete($blocker, $true)
+            $updated = Invoke-WowgetUpdate -Options (New-WgOptions $dirs)
+            $updated.addons.status | Should -Be @('updated', 'updated')
+            Get-WgFolders $paths.era | Should -Be @('Foo', 'FooData')
+            Get-WgFolders $paths.forever | Should -Be @('Foo', 'FooData')
+            (Read-WowgetMarker ([System.IO.Path]::Combine($paths.forever, 'Foo'))).Marker.Previous.ReleaseId | Should -Be 'v1'
+        }
+
+        It 'puts back what remove uninstalled when a later target fails' {
+            $paths = New-WgManifest $dirs ([ordered]@{ era = 'classic'; forever = 'forever' })
+            [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v1' -Folders @{ Foo = '' })
+            [void](Invoke-WowgetAdd -Options (New-WgOptions $dirs) -Source 'github:a/Foo')
+            $before = [System.IO.File]::ReadAllText($dirs.Manifest)
+            $forever = $paths.forever
+            Mock Uninstall-WowgetAddon { throw (New-WowgetError 'locked' 'Foo: in use') } -ParameterFilter { $TargetDir -eq $forever }
+            Get-WgErrorCode { Invoke-WowgetRemove -Options (New-WgOptions $dirs) -Name 'Foo' } | Should -Be 'locked'
+            Get-WgFolders $paths.era | Should -Be @('Foo')
+            (Read-WowgetMarker ([System.IO.Path]::Combine($paths.era, 'Foo'))).Marker.Addon | Should -Be 'Foo'
+            [System.IO.File]::ReadAllText($dirs.Manifest) | Should -BeExactly $before
+        }
+
+        It 'puts back what remove uninstalled when the manifest save fails' {
+            $paths = New-WgManifest $dirs ([ordered]@{ era = 'classic'; forever = 'forever' })
+            [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v1' -Folders @{ Foo = '' })
+            [void](Invoke-WowgetAdd -Options (New-WgOptions $dirs) -Source 'github:a/Foo')
+            $before = [System.IO.File]::ReadAllText($dirs.Manifest)
+            Mock Save-WowgetManifest { throw (New-WowgetError 'io' 'disk full') }
+            Get-WgErrorText { Invoke-WowgetRemove -Options (New-WgOptions $dirs) -Name 'Foo' } | Should -Be 'disk full'
+            Get-WgFolders $paths.era | Should -Be @('Foo')
+            Get-WgFolders $paths.forever | Should -Be @('Foo')
+            [System.IO.File]::ReadAllText($dirs.Manifest) | Should -BeExactly $before
+        }
+
+        It 'puts back what target remove uninstalled when the manifest save fails' {
+            $paths = New-WgManifest $dirs ([ordered]@{ era = 'classic'; forever = 'forever' })
+            [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v1' -Folders @{ Foo = '' })
+            [void](Add-WgRelease -Source 'github:a/Bar' -ReleaseId 'v1' -Folders @{ Bar = '' })
+            [void](Invoke-WowgetAdd -Options (New-WgOptions $dirs) -Source 'github:a/Foo')
+            [void](Invoke-WowgetAdd -Options (New-WgOptions $dirs) -Source 'github:a/Bar')
+            $before = [System.IO.File]::ReadAllText($dirs.Manifest)
+            Mock Save-WowgetManifest { throw (New-WowgetError 'io' 'disk full') }
+            Get-WgErrorCode { Invoke-WowgetTargetRemove -Options (New-WgOptions $dirs) -Name 'era' } | Should -Be 'io'
+            Get-WgFolders $paths.era | Should -Be @('Bar', 'Foo')
+            (Read-WowgetMarker ([System.IO.Path]::Combine($paths.era, 'Bar'))).Marker.Addon | Should -Be 'Bar'
+            [System.IO.File]::ReadAllText($dirs.Manifest) | Should -BeExactly $before
+        }
+
         It 'puts back the folders a failed forced add replaced' {
             $paths = New-WgManifest $dirs ([ordered]@{ era = 'classic'; forever = 'forever' })
             [void](Add-WgRelease -Source 'github:a/Old' -ReleaseId 'v1' -Folders @{ Shared = '' })
