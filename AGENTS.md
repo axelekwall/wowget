@@ -26,13 +26,31 @@ bun run build            compile dist/wowget for this machine
 bun run build:release    cross-compile every shipped binary (what CI runs)
 bun run registry:check   check registry/addons.toml against the live sources
 bun scripts/pr-reviews.ts   Codex review status and unresolved review threads (see Pull requests)
+
+cd service, then (Vite+; `pnpm exec vp` without the global `vp`):
+vp install               service dependencies; run it first in every new checkout or worktree
+vp run check             format check, lint and type check over the service, tests and scripts
+vp run test              Vitest in the Workers runtime, with local D1
+vp run build             cf build: the Worker into .cloudflare/output/
+vp run deploy            cf deploy: build and upload (needs Cloudflare credentials)
+vp run deploy:check      build, then a cf deploy dry run that checks the bindings (what CI runs)
+vp run dev               cf dev: the Worker in workerd through the Cloudflare Vite plugin
+vp check --fix           format and apply lint fixes
+vp run migrate:local     apply migrations/ to the local D1 database (migrate:remote: Cloudflare's)
+vp run catalogue:import --local   load the WoWInterface catalogue into the local D1
 ```
 
-Bun only, never npm, npx, pnpm, yarn or node. CI pins Bun 1.4.4; use the same version.
+Use `vp run <task>`, not the bare built-ins (`vp check`, `vp test`): the tasks in
+`service/vite.config.ts` generate `src/generated/registry.ts` first.
 
-CI (`.github/workflows/ci.yml`) runs typecheck, tests and `build:release` on Linux, the tests on
-Windows, and the cross-compiled Windows binary. It does not run for pull requests that only
-change Markdown, `docs/` or `LICENSE`. `pr-title.yml` lints every PR title.
+Bun for the current client and `scripts/`, never npm, npx, pnpm, yarn or node there. Node, pnpm
+and Vite+ for `service/`, never Bun there. CI pins Bun 1.4.4, Node 26 and the pnpm version in
+`service/package.json`; use the same versions.
+
+CI (`.github/workflows/ci.yml`) runs typecheck, tests and `build:release` on Linux, the tests
+on Windows, and the cross-compiled Windows binary. It does not run for pull requests that only
+change Markdown, `docs/`, `LICENSE` or `service/`. `service-ci.yml` runs the service's check,
+tests and build when `service/` changes. `pr-title.yml` lints every PR title.
 
 ## Layout
 
@@ -44,6 +62,8 @@ src/tui/       the terminal UI (OpenTUI). Imports only from src/core.
 scripts/       release, registry and maintenance scripts that CI and contributors run
 registry/      addons.toml, the curated registry that search and bare-name add read
 test/          bun tests; helpers/tmp.ts for temp directories, helpers/fetch.ts for a fake fetch
+service/       the Cloudflare Worker (Hono, D1, cf CLI) of docs/SPEC-SERVICE.md; its own pnpm
+               and Vite+ project with src/, test/ (Vitest), migrations/ and scripts/
 ```
 
 ## Rules
@@ -82,7 +102,8 @@ test/          bun tests; helpers/tmp.ts for temp directories, helpers/fetch.ts 
   you.
 - Run `bun install` in a new worktree before anything else. Without its own `node_modules`, a
   worktree inside the repository resolves packages from the main checkout's, which differ
-  whenever the branch changes dependencies.
+  whenever the branch changes dependencies. Work on the service also needs `vp install` in
+  `service/`.
 - Worktrees run tests and typecheck in parallel safely: tests use their own temp directories,
   and neither `bun test` nor `tsconfig.json` reaches into `.claude/`.
 - Remove the worktree once its pull request is merged (`git worktree remove <path>`).

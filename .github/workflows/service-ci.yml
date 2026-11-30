@@ -1,0 +1,47 @@
+name: Service CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "service/**"
+      # The service builds its /v1/registry response from this file and fails on an invalid one.
+      - "registry/addons.toml"
+      - ".github/workflows/service-ci.yml"
+  pull_request:
+    paths:
+      - "service/**"
+      - "registry/addons.toml"
+      - ".github/workflows/service-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: service-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+env:
+  CF_SEND_TELEMETRY: "false"
+
+defaults:
+  run:
+    working-directory: service
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # Installs Vite+, Node 26 and the pnpm version in package.json, then runs `vp install`.
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          working-directory: service
+          node-version: "26"
+          cache: true
+          run-install: |
+            args: ["--frozen-lockfile"]
+      - run: vp run check
+      - run: vp run test
+      - run: vp run deploy:check
