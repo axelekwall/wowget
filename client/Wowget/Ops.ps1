@@ -934,19 +934,26 @@ function Update-WowgetRow {
     return ConvertTo-WowgetInstalledEntry $Ids 'updated' $installed $Resolved $Install
 }
 
-# Installs the pending update rows of one addon on all their targets or on none: a failed target undoes
-# the others, and each of the addon's rows then reports that error. Sets the Entry of each plan.
+# Installs the pending update rows of one addon on all their targets or on none: a target that failed its
+# checks stops them all, a failed install undoes the others, and each of the addon's rows then reports
+# that error. Sets the Entry of each plan.
 function Update-WowgetAddonRows {
     param([Parameter(Mandatory)]$Ctx, [Parameter(Mandatory)][object[]]$Plans)
     $byTarget = @{}
     foreach ($p in $Plans) { $byTarget[$p.Row.Target.Name] = $p }
     $addonName = $Plans[0].Row.Entry.Name
     try {
+        $failed = $Plans | Where-Object { $null -ne $_.Failure } | Select-Object -First 1
+        if ($failed) {
+            if ($Plans.Count -gt 1) { throw (ConvertTo-WowgetTargetError $failed.Row.Target.Name $failed.Failure) }
+            throw $failed.Failure
+        }
         $done = Invoke-WowgetInstallAll -Ctx $Ctx -Name $addonName -Rows @($Plans | ForEach-Object Row) -What 'update' -Resolve { param($row) $byTarget[$row.Target.Name].Resolved }
     } catch {
         $message = Get-WowgetErrorMessage $_
         foreach ($p in $Plans) {
-            [void](Get-WowgetContextMarkers $Ctx $p.Row.Target -Refresh)
+            # Read again when next needed: an undo changed the folders, and a failed read may fail again.
+            $Ctx.MarkerCache.Remove($p.Row.Target.Name)
             $p.Entry = [pscustomobject]($p.Ids + [ordered]@{ status = 'error'; error = $message })
         }
         return
@@ -985,15 +992,21 @@ function Invoke-WowgetUpdate {
         if ($pinned) { $atPin[(Get-WowgetRowId $row)] = $pinned }
     }
     Resolve-WowgetRows $ctx @($rows | Where-Object { -not $atPin.ContainsKey((Get-WowgetRowId $_)) })
-    # Every row is checked before anything is installed; a row that fails to resolve reports its error
-    # without holding back the addon's other targets.
+    # Every row is checked before anything is installed. A row that fails to resolve reports its error
+    # without holding back the addon's other targets; a row whose markers cannot be read fails the addon.
     $plans = foreach ($row in $rows) {
         $ids = [ordered]@{ name = $row.Entry.Name; target = $row.Target.Name }
-        $plan = [pscustomobject]@{ Row = $row; Ids = $ids; Resolved = $null; Install = $null; Entry = $null }
+        $plan = [pscustomobject]@{ Row = $row; Ids = $ids; Resolved = $null; Install = $null; Entry = $null; Failure = $null }
         $pinned = $atPin[(Get-WowgetRowId $row)]
         if ($pinned) { $plan.Entry = [pscustomobject]($ids + [ordered]@{ status = 'current'; version = (Get-WowgetInstallVersion $pinned) }); $plan; continue }
         try {
             $resolved = Get-WowgetResolved $ctx $row
+        } catch {
+            $plan.Entry = [pscustomobject]($ids + [ordered]@{ status = 'error'; error = (Get-WowgetErrorMessage $_) })
+            $plan
+            continue
+        }
+        try {
             $markers = Get-WowgetContextMarkers $ctx $row.Target
             $install = Get-WowgetInstall $markers $row.Entry.Name
             $intact = $install -and @(Get-WowgetMissingFolders $markers $install).Count -eq 0
@@ -1006,7 +1019,8 @@ function Invoke-WowgetUpdate {
                 $plan.Install = $install
             }
         } catch {
-            $plan.Entry = [pscustomobject]($ids + [ordered]@{ status = 'error'; error = (Get-WowgetErrorMessage $_) })
+            $plan.Resolved = $resolved
+            $plan.Failure = $_
         }
         $plan
     }

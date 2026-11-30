@@ -268,6 +268,19 @@ InModuleScope Wowget {
             (Read-WowgetMarker ([System.IO.Path]::Combine($paths.forever, 'Foo'))).Marker.Previous.ReleaseId | Should -Be 'v1'
         }
 
+        It 'updates no target of an addon when the markers of one cannot be read' {
+            $paths = New-WgManifest $dirs ([ordered]@{ era = 'classic'; forever = 'forever' })
+            [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v1' -Folders @{ Foo = '' })
+            [void](Invoke-WowgetAdd -Options (New-WgOptions $dirs) -Source 'github:a/Foo')
+            [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v2' -Folders @{ Foo = '' })
+            $forever = $paths.forever
+            Mock Get-WowgetTargetMarkers { throw (New-WowgetError 'io' 'unreadable') } -ParameterFilter { $Dir -eq $forever }
+            $result = Invoke-WowgetUpdate -Options (New-WgOptions $dirs)
+            ($result.addons | ForEach-Object { "$($_.target)=$($_.status)" }) | Should -Be @('era=error', 'forever=error')
+            $result.addons[0].error | Should -Be 'forever: unreadable'
+            (Read-WowgetMarker ([System.IO.Path]::Combine($paths.era, 'Foo'))).Marker.ReleaseId | Should -Be 'v1'
+        }
+
         It 'puts back what remove uninstalled when a later target fails' {
             $paths = New-WgManifest $dirs ([ordered]@{ era = 'classic'; forever = 'forever' })
             [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v1' -Folders @{ Foo = '' })
