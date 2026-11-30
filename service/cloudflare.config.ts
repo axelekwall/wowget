@@ -17,7 +17,7 @@ export default defineConfig({
       // Migrations live in ./migrations, the default of `cf d1 migrations apply`.
       DB: bindings.d1({
         name: "wowget",
-        id: "00000000-0000-4000-8000-000000000000",
+        id: "3a6adba9-16e3-419b-a3c4-c78f6882ac6b",
       }),
       CATALOGUE_IMPORT: bindings.workflow({
         name: "wowget-catalogue-import",
