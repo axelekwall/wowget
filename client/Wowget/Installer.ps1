@@ -240,6 +240,7 @@ function Install-WowgetRelease {
         # The folder being moved when a rename fails, for the error message.
         $moving = $TargetDir
         try {
+            Add-WowgetJournalMove -Addon $Addon -TargetDir $TargetDir -Dir $oldDir
             foreach ($folder in $extracted) {
                 $existingName = $onDisk[$folder.Name.ToLowerInvariant()]
                 if ($existingName -and (Test-WowgetPath ([System.IO.Path]::Combine($TargetDir, $existingName)))) {
@@ -331,6 +332,12 @@ function Uninstall-WowgetAddon {
         $holdDir = New-WowgetTempDirectory $TargetDir '.wowget-old-'
     } catch {
         if (Test-WowgetLockedException $_) { throw (New-WowgetLockedError $Addon $TargetDir $_) }
+        throw
+    }
+    try {
+        Add-WowgetJournalMove -Addon $Addon -TargetDir $TargetDir -Dir $holdDir
+    } catch {
+        [void](Remove-WowgetBestEffort $holdDir)
         throw
     }
     $moved = [System.Collections.Generic.List[string]]::new()

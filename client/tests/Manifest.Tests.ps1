@@ -120,6 +120,21 @@ InModuleScope Wowget {
             $plan.Manifest.Addons[0].Targets | Should -Be @('a')
         }
 
+        It 'writes through a temporary file of its own, leaving those of other writers alone' {
+            [void](New-WowgetManifestFile $dirs.Manifest @())
+            $configDir = [System.IO.Path]::GetDirectoryName($dirs.Manifest)
+            # The fixed name earlier versions used, taken by something else, and another writer's file.
+            [void][System.IO.Directory]::CreateDirectory("$($dirs.Manifest).tmp")
+            $other = "$($dirs.Manifest).wowget-other.tmp"
+            [System.IO.File]::WriteAllText($other, 'theirs')
+            $read = Read-WowgetManifestText $dirs.Manifest
+            [void](Save-WowgetManifest $dirs.Manifest $read.Text (New-WowgetManifestObject -Targets @(New-WowgetTarget -Name 'a' -Path '/a' -Flavor 'forever')))
+            (Read-WowgetManifest $dirs.Manifest).Targets.Name | Should -Be @('a')
+            [System.IO.File]::ReadAllText($other) | Should -Be 'theirs'
+            @([System.IO.Directory]::GetFileSystemEntries($configDir) | ForEach-Object { [System.IO.Path]::GetFileName($_) } | Sort-Object) |
+                Should -Be @('wowget.json', 'wowget.json.tmp', 'wowget.json.wowget-other.tmp')
+        }
+
         It 'writes through a symlink and keeps the link (POSIX only: symlinks need privileges on Windows)' -Skip:($IsWindows) {
             $real = [System.IO.Path]::Combine((New-WgDir $dirs @('dotfiles')), 'wowget.json')
             [void](New-WowgetManifestFile $real @())

@@ -127,6 +127,19 @@ function Invoke-WowgetDoctor {
     $hints = [System.Collections.Generic.List[object]]::new()
     $cleaned = [System.Collections.Generic.List[string]]::new()
 
+    # Folders an interrupted command moved aside may be the only copy of an addon, so they are reported
+    # with the journal that names them and never cleaned.
+    $journaled = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $journal = Read-WowgetJournal (Get-WowgetStateDir $env (Get-WowgetOptionPlatform $Options))
+    if ($null -ne $journal) {
+        foreach ($p in $journal.Pending) { [void]$journaled.Add($p.Dir) }
+        if ($Clean -and $journal.Pending.Count -eq 0 -and (Remove-WowgetBestEffort $journal.Path)) { $cleaned.Add($journal.Path) }
+        else {
+            $dirs = [string[]]@($journal.Pending | ForEach-Object Dir)
+            $issues.Add((New-WowgetIssue 'interrupted_operation' -Path $journal.Path -Folders $dirs -Message (Get-WowgetJournalMessage $journal)))
+        }
+    }
+
     foreach ($target in $loaded.Targets) {
         $exists = [System.IO.Directory]::Exists($target.Path)
         $build = Get-WowgetClientBuild $target.Path
@@ -159,6 +172,7 @@ function Invoke-WowgetDoctor {
                 $issues.Add((New-WowgetIssue 'recovery_copy' $target.Name $recovery.Addon -Path $dir -Folders $recovery.Entries -Message "$($target.Name): recovery copy $dir holds $what, which wowget could not put back after $cause; move what you want to keep into $($target.Path), then delete $dir. doctor --clean keeps it while it holds anything."))
                 continue
             }
+            if ($journaled.Contains($dir)) { continue }
             if ($Clean -and (Remove-WowgetBestEffort $dir)) { $cleaned.Add($dir); continue }
             $issues.Add((New-WowgetIssue 'leftover_temp_dir' $target.Name -Path $dir -Message "$($target.Name): leftover temporary directory $dir."))
         }

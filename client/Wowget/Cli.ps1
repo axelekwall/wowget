@@ -43,6 +43,9 @@ $script:WowgetOpenUrl = {
 
 # Commands that only read; every other command takes the write lock.
 $script:ReadOnlyCommands = @('target list', 'list')
+# Commands that may move addon folders. They record the moves in the journal, and do not start while
+# an interrupted one left folders moved aside.
+$script:JournalCommands = @('add', 'remove', 'update', 'install', 'pin', 'rollback', 'reconcile', 'target remove')
 
 class WowgetUsageError : System.Exception {
     WowgetUsageError([string]$message) : base($message) {}
@@ -531,12 +534,25 @@ function Invoke-WowgetCli {
             OnEvent      = $progress.OnEvent
         }
         if ($script:ReadOnlyCommands -cnotcontains $key) {
-            $lock = Enter-WowgetLock -StateDir (Get-WowgetStateDir $Env $platform) -TimeoutMs $LockTimeoutMs
+            $stateDir = Get-WowgetStateDir $Env $platform
+            $lock = Enter-WowgetLock -StateDir $stateDir -TimeoutMs $LockTimeoutMs
             # Under the lock, so no self-update of another wowget is between installing and switching.
             $root = Get-WowgetInstallRoot
             if ($root) { Remove-WowgetOldVersions $root }
+            if ($script:JournalCommands -ccontains $key) {
+                $journal = Read-WowgetJournal $stateDir
+                if ($null -ne $journal) {
+                    $message = Get-WowgetJournalMessage $journal
+                    if ($journal.Pending.Count) { throw (New-WowgetError 'conflict' $message) }
+                    # Nothing is left to restore, so it is reported once and replaced by this run's journal.
+                    $Stderr.Write("wowget: warning: $message`n")
+                    [void](Remove-WowgetBestEffort $journal.Path)
+                }
+                Start-WowgetJournal $stateDir ((@($key) + $rest) -join ' ')
+            }
         }
         $result = Invoke-WowgetCommand -Key $key -CmdArgs $rest -Values $values -Options $options
+        Complete-WowgetJournal
 
         & $progress.Flush
         $text = if ($json) { ConvertTo-WowgetJsonText $result -MultilineDepth 64 } else { Format-WowgetResult $key $result }
@@ -557,6 +573,9 @@ function Invoke-WowgetCli {
         }
         return $(if (Test-WowgetResultErrors $result) { 1 } else { 0 })
     } catch {
+        # A command that failed has undone what it could and says where anything left is. Catch blocks do
+        # not run when the command is stopped (Ctrl+C), which leaves the journal for the next run.
+        Complete-WowgetJournal
         & $progress.Flush
         $ex = Get-WowgetException $_
         $usage = $ex -is [WowgetUsageError] -or ($ex -is [WowgetError] -and $ex.Code -eq 'usage')
@@ -581,6 +600,7 @@ function Invoke-WowgetCli {
         if ($verbose -and $stack) { $Stderr.Write("$stack`n") } else { $Stderr.Write("Run again with --verbose for details.`n") }
         return 1
     } finally {
+        $script:WowgetJournal = $null
         if ($null -ne $lock) { $lock.Dispose() }
     }
 }

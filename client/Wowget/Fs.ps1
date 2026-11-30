@@ -15,14 +15,16 @@ function Resolve-WowgetWriteTarget {
 }
 
 # Replaces the file at $Path, or at its symlink target, with $Text as UTF-8 without BOM. The text goes
-# to "<target>.tmp" first and is moved over the target, keeping the target's mode on macOS and Linux.
+# to "<target>.wowget-<random>.tmp" first and is moved over the target, keeping the target's mode on
+# macOS and Linux. The random part keeps two processes that write the same file (with different state
+# directories, so not serialised by the lock) from writing into each other's temporary file.
 function Write-WowgetFileAtomic {
     param(
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][AllowEmptyString()][string]$Text
     )
     $target = Resolve-WowgetWriteTarget $Path
-    $tmp = "$target.tmp"
+    $tmp = "$target.wowget-$([System.IO.Path]::GetRandomFileName().Replace('.', '')).tmp"
     $mode = $null
     if (-not $IsWindows -and [System.IO.File]::Exists($target)) { $mode = [System.IO.File]::GetUnixFileMode($target) }
     try {
@@ -190,4 +192,92 @@ function Enter-WowgetLock {
             Start-Sleep -Milliseconds 100
         }
     }
+}
+
+# The journal "<StateDir>/journal.json" records the addon folders a command moved aside, so that a run
+# killed before it finished can be reported by the next one. It is written before the first move,
+# removed when the command ends, and only read or written under the lock.
+
+$script:JournalFile = 'journal.json'
+$script:JournalFormatVersion = 1
+# The operation being recorded, or $null; the installer adds to it through Add-WowgetJournalMove.
+$script:WowgetJournal = $null
+
+function Get-WowgetJournalPath {
+    param([Parameter(Mandatory)][string]$StateDir)
+    return [System.IO.Path]::Combine($StateDir, $script:JournalFile)
+}
+
+# Starts recording $Command. Nothing is written until a folder is moved aside.
+function Start-WowgetJournal {
+    param([Parameter(Mandatory)][string]$StateDir, [Parameter(Mandatory)][string]$Command)
+    $script:WowgetJournal = [pscustomobject]@{
+        Path      = (Get-WowgetJournalPath $StateDir)
+        Command   = $Command
+        StartedAt = [DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+        Moves     = [System.Collections.Generic.List[object]]::new()
+        Written   = $false
+    }
+}
+
+# Records that folders of $Addon in $TargetDir are about to be moved into $Dir. Call it before the
+# first move; it does nothing when no operation is being recorded.
+function Add-WowgetJournalMove {
+    param([Parameter(Mandatory)][string]$Addon, [Parameter(Mandatory)][string]$TargetDir, [Parameter(Mandatory)][string]$Dir)
+    $j = $script:WowgetJournal
+    if ($null -eq $j) { return }
+    $j.Moves.Add([ordered]@{ addon = $Addon; targetDir = $TargetDir; dir = $Dir })
+    [void](New-WowgetDirectory ([System.IO.Path]::GetDirectoryName($j.Path)))
+    $doc = [ordered]@{ version = $script:JournalFormatVersion; command = $j.Command; startedAt = $j.StartedAt; moves = $j.Moves.ToArray() }
+    Write-WowgetFileAtomic $j.Path ((ConvertTo-WowgetJsonText $doc -MultilineDepth 2) + "`n")
+    $j.Written = $true
+}
+
+# Ends the recording: the command finished, or failed and handled its own undo.
+function Complete-WowgetJournal {
+    $j = $script:WowgetJournal
+    $script:WowgetJournal = $null
+    if ($null -ne $j -and $j.Written) { [void](Remove-WowgetBestEffort $j.Path) }
+}
+
+# The journal a run that did not finish left behind, or $null. Pending holds the moves whose directory
+# still has something in it; Valid is $false for a journal that cannot be read.
+function Read-WowgetJournal {
+    param([Parameter(Mandatory)][string]$StateDir)
+    $path = Get-WowgetJournalPath $StateDir
+    if (-not [System.IO.File]::Exists($path)) { return $null }
+    $out = [pscustomobject]@{ Path = $path; Valid = $false; Command = $null; StartedAt = $null; Pending = @() }
+    try { $d = ConvertFrom-WowgetJson (Read-WowgetText $path) } catch { return $out }
+    if (-not (Test-WowgetJsonDictionary $d) -or $d['version'] -ne $script:JournalFormatVersion -or -not ($d['command'] -is [string])) { return $out }
+    $moves = $d['moves']
+    if (-not (Test-WowgetJsonList $moves)) { return $out }
+    foreach ($m in $moves) {
+        if (-not (Test-WowgetJsonDictionary $m)) { return $out }
+        foreach ($key in 'addon', 'targetDir', 'dir') { if (-not ($m[$key] -is [string]) -or $m[$key] -eq '') { return $out } }
+    }
+    $out.Pending = @(foreach ($m in $moves) {
+            if (-not [System.IO.Directory]::Exists($m['dir'])) { continue }
+            if (@([System.IO.Directory]::GetFileSystemEntries($m['dir'])).Count -eq 0) { continue }
+            [pscustomobject]@{ Addon = $m['addon']; TargetDir = $m['targetDir']; Dir = $m['dir'] }
+        })
+    $out.Valid = $true
+    $out.Command = $d['command']
+    if ($d['startedAt'] -is [string]) { $out.StartedAt = $d['startedAt'] }
+    return $out
+}
+
+# What to tell the user about a journal left behind: what was interrupted, where its folders are, and
+# how to get back to a known state.
+function Get-WowgetJournalMessage {
+    param([Parameter(Mandatory)]$Journal)
+    if (-not $Journal.Valid) {
+        return "$($Journal.Path) records an interrupted wowget command but cannot be read; check the .wowget-old-* directories in your AddOns directories, then delete it."
+    }
+    $what = "`"wowget $($Journal.Command)`""
+    if ($Journal.StartedAt) { $what += " (started $($Journal.StartedAt))" }
+    if ($Journal.Pending.Count -eq 0) {
+        return "$what was interrupted; nothing it moved aside is left. Run `"wowget doctor`" to check the addons it touched."
+    }
+    $where = ($Journal.Pending | ForEach-Object { "$($_.Dir) ($($_.Addon), from $($_.TargetDir))" }) -join '; '
+    return "$what was interrupted and left addon folders moved aside in $where. To undo it, move the folders in each directory back into the AddOns directory it came from, replacing those there; to keep the current folders, delete the directory instead. Then run `"wowget doctor`" to check the addons."
 }

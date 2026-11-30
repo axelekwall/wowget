@@ -262,7 +262,7 @@ same way as the installers, remove this client and the Bun client:
   Bun client's `state.db` with them; on Windows it sits in
   `%LOCALAPPDATA%\wowget`), unless the manifest lives in one. A
   `WOWGET_STATE_DIR` may be shared, so only the files wowget writes there go
-  (`state.db*`, `contributions.json`, `wowget.lock`); a `WOWGET_CACHE_DIR` is
+  (`state.db*`, `contributions.json`, `wowget.lock`, `journal.json`); a `WOWGET_CACHE_DIR` is
   reported and left. A leading `~` in these variables is expanded, as the
   client does;
 - the manifest (`wowget.json` and `wowget.toml`, or `WOWGET_MANIFEST`) only
@@ -323,7 +323,7 @@ client/
   Wowget/
     Wowget.psd1, Wowget.psm1     module manifest and loader
     Errors.ps1                   the WowgetError class and its codes
-    Fs.ps1                       atomic writes through symlinks, JSON text, the lock
+    Fs.ps1                       atomic writes through symlinks, JSON text, the lock, the journal
     Paths.ps1                    locations, env overrides, game directory detection
     Manifest.ps1                 read, validate, write wowget.json
     Markers.ps1                  read and write .wowget.json markers
@@ -382,8 +382,11 @@ Rules carried over from the Bun client:
   are atomic. A path that is a symlink (a manifest kept in a dotfiles
   repository) is written through, as the Bun client does: resolve the final
   target first (`[IO.FileInfo]::new(path).ResolveLinkTarget($true)`), write
-  `<target>.tmp` next to the target, then `[IO.File]::Move(tmp, target,
-  $true)`. The symlink itself is never replaced. On macOS and Linux the
+  `<target>.wowget-<random>.tmp` next to the target, then
+  `[IO.File]::Move(tmp, target, $true)`. The random part keeps two processes
+  that write the same manifest or marker apart even when they do not share a
+  state directory, and so are not serialised by the lock. The symlink itself
+  is never replaced. On macOS and Linux the
   target's file mode is copied to the new file (`[IO.File]::GetUnixFileMode`
   and `SetUnixFileMode`).
 
@@ -392,7 +395,7 @@ Rules carried over from the Bun client:
 | Thing | Windows | macOS | Linux | Override |
 |---|---|---|---|---|
 | Manifest | `%APPDATA%\wowget\wowget.json` | `~/.config/wowget/wowget.json` | `$XDG_CONFIG_HOME/wowget/wowget.json` | `--manifest`, `WOWGET_MANIFEST` |
-| Machine state (device sync metadata, target ID map, contribution setting, operation receipts, lock file) | `%LOCALAPPDATA%\wowget\state\` | `~/Library/Application Support/wowget/` | `$XDG_STATE_HOME/wowget/` | `WOWGET_STATE_DIR` |
+| Machine state (device sync metadata, target ID map, contribution setting, operation receipts, lock file, journal) | `%LOCALAPPDATA%\wowget\state\` | `~/Library/Application Support/wowget/` | `$XDG_STATE_HOME/wowget/` | `WOWGET_STATE_DIR` |
 | Cache | `%LOCALAPPDATA%\wowget\cache\` | `~/Library/Caches/wowget/` | `$XDG_CACHE_HOME/wowget/` | `WOWGET_CACHE_DIR` |
 | Game directory | as SPEC-TARGETS-WINDOWS.md | | | `WOWGET_GAME_DIR`, `--game-dir` |
 | Service | `https://wowget.axelekwall.se` (the release's, see "Release artifact") | | | `WOWGET_API_URL` |
@@ -514,6 +517,46 @@ install at once. A second process waits up to 10 seconds, then fails with a
 `locked` error naming the lock file. Every command except `list`,
 `target list`, help and `--version` takes it; `outdated` does because
 url: sources write the cache.
+
+### Journal
+
+Commands that may move addon folders (`add`, `remove`, `update`, `install`,
+`pin`, `rollback`, `reconcile`, `target remove`) record the moves in
+`<state>/journal.json`, so that a run killed before it finished can be told
+apart from a clean state:
+
+```json
+{
+  "version": 1,
+  "command": "update WeakAuras",
+  "startedAt": "2026-11-30T12:00:00Z",
+  "moves": [
+    { "addon": "WeakAuras", "targetDir": "<AddOns>", "dir": "<AddOns>/.wowget-old-<random>" }
+  ]
+}
+```
+
+- The installer adds a move, and writes the file, right after it creates a
+  `.wowget-old-` directory and before it moves anything into it, for an
+  install and an uninstall alike. A command that moves nothing writes no
+  journal.
+- The journal is removed when the command returns, and also when it fails:
+  a failed command has already undone what it could and names in its error
+  anything it could not put back. Only a run that is stopped (Ctrl+C, which
+  runs no `catch` blocks) or killed leaves it behind.
+- A move is pending while its directory exists and is not empty. When one of
+  the commands above finds a journal with pending moves, it fails with a
+  `conflict` error before doing anything: it names the interrupted command,
+  when it started, and each pending directory with its addon and AddOns
+  directory, and says to move the folders back to undo the command or delete
+  the directory to keep the current folders. A journal with nothing pending,
+  or one that cannot be read, is reported as a warning and removed, and the
+  command goes on.
+- The journal is only read and written under the lock.
+- Nothing is rolled forward or back automatically. The installer moves
+  folders one by one, so a killed run can leave any mix of old, new and
+  missing folders; which copy the user wants is theirs to decide, and the
+  moved-aside directory always holds the folders as they were before.
 
 ## Sources
 
@@ -641,7 +684,7 @@ client's, except:
 | `search` | `GET /v1/search`. `--github` stays. `--refresh` is removed, since the catalogue lives on the service; passing it is an unknown-option `usage` error. `--limit` is at most 50, the service's cap; more is a `usage` error. Rows are marked `inManifest` by comparing sources case-insensitively, as today. |
 | `suggest [name...]` | Until the service's suggestion queue exists (service phase 3b), opens the prefilled GitHub issue of SPEC-REGISTRY-SUGGEST.md, which the maintainer now handles by hand (the issue-to-pull-request workflow retired in service phase 3a). Afterwards it sends the manifest addons the registry lacks to `POST /v1/suggestions` and prints the result, with no browser and no GitHub account; `--print` lists what would be sent and sends nothing. |
 | `reconcile [--adopt]` | Unmanaged folders (no marker) are grouped and matched as today: registry `folders`, then TOC IDs (`X-GitHub`, `X-GitHub-Repo`, `X-Repository`, `X-Website`, `X-WoWI-ID`, and the `X-Curse-*` fields that only mark an addon as CurseForge). Matching runs on the device using the registry snapshot and local TOC IDs. Unmanaged folder names stay local, so the old WoWInterface catalogue-based guess is dropped. `--adopt` writes markers. A group with no source whose TOCs carry `X-Curse-*` fields gets `curseforge: true` and shows "CurseForge only". `--adopt` installs the latest release over the folders, as today, so the markers name a real release; it needs the service. The manifest edit is checked before anything is installed, and the hand-installed folders are kept until the manifest is saved: when saving fails, the install is undone and they are put back. |
-| `doctor [--clean]` | Adds marker checks: unparseable markers, an install whose folders disagree, orphaned markers. Keeps the `portable_target` hints. `--clean` prunes the cache. The issue kinds are `invalid_marker`, `marker_mismatch` (folders of one addon whose markers name different releases, sources or folder lists) and `orphan_marker` (with `folders`). `missing_cached_zip` is not reported for `releaseId: "unknown"`, which names no zip. `stale_cache` covers release directories that no marker on a target on this machine names as current or previous. `leftover_temp_dir` is a `.wowget-tmp-*` or `.wowget-old-*` directory an interrupted run left in a target; `--clean` deletes it. `recovery_copy` is a `.wowget-old-*` directory with a recovery note (see "Installer"), with `path`, `addon` and `folders` (what it holds besides the note); the message says to move what to keep back into the AddOns folder and delete the directory by hand. `--clean` keeps it while it holds anything besides the note, and deletes it as a leftover once it does not. |
+| `doctor [--clean]` | Adds marker checks: unparseable markers, an install whose folders disagree, orphaned markers. Keeps the `portable_target` hints. `--clean` prunes the cache. The issue kinds are `invalid_marker`, `marker_mismatch` (folders of one addon whose markers name different releases, sources or folder lists) and `orphan_marker` (with `folders`). `missing_cached_zip` is not reported for `releaseId: "unknown"`, which names no zip. `stale_cache` covers release directories that no marker on a target on this machine names as current or previous. `leftover_temp_dir` is a `.wowget-tmp-*` or `.wowget-old-*` directory an interrupted run left in a target; `--clean` deletes it. `recovery_copy` is a `.wowget-old-*` directory with a recovery note (see "Installer"), with `path`, `addon` and `folders` (what it holds besides the note); the message says to move what to keep back into the AddOns folder and delete the directory by hand. `--clean` keeps it while it holds anything besides the note, and deletes it as a leftover once it does not. `interrupted_operation` reports a journal left behind (see "Journal"), with its pending directories as `folders`; `--clean` keeps those directories and does not report them as `leftover_temp_dir`, and removes the journal only once nothing is pending. |
 | `self-update [--check] [--force]` | See "Self-update". |
 | `login` | Approve this device in the browser and enable optional sync. |
 | `sync` | Fetch and apply queued changes for this device and report results. |

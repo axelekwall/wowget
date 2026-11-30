@@ -90,7 +90,7 @@ holds_manifest() {
   return 1
 }
 if [ -n "$state_dir" ]; then
-  for name in state.db state.db-wal state.db-shm contributions.json wowget.lock migration.json; do
+  for name in state.db state.db-wal state.db-shm contributions.json wowget.lock journal.json migration.json; do
     remove "$state_dir/$name"
   done
   rmdir "$state_dir" 2>/dev/null && echo "Removed $state_dir" || true
