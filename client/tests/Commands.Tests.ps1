@@ -206,8 +206,13 @@ InModuleScope Wowget {
                 $dir = (New-WgManifest $dirs ([ordered]@{ era = 'classic' })).era
                 $old = [System.IO.Path]::Combine($dir, '.wowget-old-abc')
                 [void](New-WgAddonFolder $old 'Addon')
+                # Extracted zip contents may hold a file of the note's name; that does not make a recovery copy.
+                $tmp = [System.IO.Path]::Combine($dir, '.wowget-tmp-abc')
+                [void](New-WgAddonFolder $tmp 'Addon')
+                [System.IO.File]::WriteAllText([System.IO.Path]::Combine($tmp, '.wowget-recovery.json'), '{}')
                 $c = Invoke-WowgetDoctor -Options (New-WgOptions $dirs) -Clean
                 $c.cleaned | Should -Contain $old
+                $c.cleaned | Should -Contain $tmp
                 [System.IO.Directory]::Exists($old) | Should -BeFalse
             }
 

@@ -151,7 +151,8 @@ function Invoke-WowgetDoctor {
         foreach ($dir in [System.IO.Directory]::GetDirectories($target.Path)) {
             $name = [System.IO.Path]::GetFileName($dir)
             if (-not $name.StartsWith('.wowget-old-') -and -not $name.StartsWith('.wowget-tmp-')) { continue }
-            $recovery = Get-WowgetRecoveryCopy $dir
+            # Only .wowget-old-* holds moved folders; a .wowget-tmp-* holds extracted zip contents, which may contain anything.
+            $recovery = if ($name.StartsWith('.wowget-old-')) { Get-WowgetRecoveryCopy $dir } else { $null }
             if ($recovery) {
                 $what = if ($recovery.Entries.Count) { $recovery.Entries -join ', ' } else { 'folders' }
                 $cause = if ($recovery.Operation -and $recovery.Addon) { "a failed $($recovery.Operation) of $($recovery.Addon)" } else { 'a failed change' }
