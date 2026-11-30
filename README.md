@@ -101,36 +101,20 @@ at `~/.local/bin/wowget`. If you had set `WOWGET_INSTALL_DIR` for the old
 binary, note that it now names the install root, and the installer removes an
 old binary found directly in it.
 
-The first wowget command you run afterwards (other than help, `--version` and
-`self-update`) converts and adopts what the old version left, and reports what
-it did on stderr:
+This version does not carry over the old version's state: it reads neither
+`wowget.toml` nor the state database (`state.db`). To pick up the addons the
+old version installed, run:
 
-- **Manifest.** A `wowget.toml` is converted to `wowget.json` in the same
-  directory. The TOML file is left untouched and can be deleted; comments are
-  not carried over. A manifest kept in a dotfiles repository through a symlink
-  is converted inside that repository, and on macOS and Linux a `wowget.json`
-  symlink is created next to the old link. On Windows wowget prints the path
-  to point `WOWGET_MANIFEST` at instead. If `--manifest` or `WOWGET_MANIFEST`
-  named the `.toml` file, point it at the `.json` file from then on. A
-  manifest from before targets (with an `[install]` table) is refused; run
-  `wowget init` and add the addons again.
-- **Installed addons.** The old state database (`state.db`) is not read.
-  wowget finds which release each addon has on each target by comparing the
-  files on disk with the zips in the download cache, and writes a marker
-  file into its folders. When no cached zip matches, it takes the folders
-  from the addon registry or the newest cached zip and marks the release as
-  unknown; `outdated` then reports the addon as outdated, and the next
-  `update` installs a real release. Folders two addons would claim, and
-  folders still without a marker, are listed so that `wowget reconcile` can
-  handle them.
-- **Rollback and pins.** Pins are kept, since they live in the manifest. One
-  previous release is kept for `rollback` when its zip is still in the cache;
-  older rollback history lived in `state.db` and is not carried over.
+```sh
+wowget init                # find your game's targets and write wowget.json
+wowget reconcile --adopt   # add the installed addons it recognises and update them
+```
 
-`wowget migrate` runs the same conversion and adoption on request, and
-`wowget migrate --json` prints the full result. If adoption fails on the first
-start, the command still runs and the warning tells you to run
-`wowget migrate`.
+`reconcile --adopt` recognises addons from the registry's folder lists and the
+fields in their TOC files, adds them to the manifest and installs their latest
+release over them. Add `url:` sources, pins and anything it does not recognise
+again with `wowget add` and `wowget pin`. Afterwards the old `wowget.toml` can
+be deleted. Rollback history is not carried over.
 
 The terminal UI (`wowget tui`) is gone. Every other command is still here,
 with the same names and flags. `search --limit` is now at most 50,
@@ -163,7 +147,6 @@ wowget rollback Questie                       # reinstall the previous release f
 wowget reconcile [--adopt]                    # find hand-installed addons and optionally adopt them
 wowget doctor [--clean]                       # check targets, markers, TOC interfaces and cache health
 wowget suggest [name...] [--print]            # propose manifest addons missing from the registry
-wowget migrate                                # convert a TOML manifest and adopt addons (see above)
 wowget self-update [--check]                  # upgrade wowget itself to the latest release
 wowget remove Questie -t era                  # remove from one target, keep the others
 wowget remove Questie
