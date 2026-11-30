@@ -77,6 +77,11 @@ describe("recordCheck", () => {
     expect((await entry("Questie")).disabled).toBeNull();
     expect(await recordCheck(env.DB, id, { report: none, seen: await seen("Questie") }, NOW)).toBe("disabled");
     expect((await entry("Questie")).disabled).toBe("installs on no flavor (checked 2026-12-01): no release");
+    const v = await version();
+    expect(
+      await recordCheck(env.DB, id, { report: { ...none, mismatches: [] }, seen: await seen("Questie") }, NOW),
+    ).toBe("disabled");
+    expect(await version()).toBe(v);
     const back = report("Questie", ["classic"], ["Questie"], ["is disabled, but installs on classic"]);
     expect(await recordCheck(env.DB, id, { report: back, seen: await seen("Questie") }, NOW)).toBe("enabled");
     expect((await entry("Questie")).disabled).toBeNull();

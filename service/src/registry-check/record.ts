@@ -57,6 +57,15 @@ export async function recordCheck(
   // Every batch below fails, writing nothing, when an admin change lands after the reads above;
   // the step's retry then finds updated_at changed and records the check as stale.
   const guard = versionGuard(db, version);
+  if (checkDisabled && report.supported.length === 0) {
+    // Still broken: keep the disable the check's own by moving updated_at with the result.
+    await db.batch([
+      guard,
+      db.prepare("UPDATE registry_addons SET checked_at = ?, updated_at = ? WHERE id = ?").bind(at, at, entryId),
+      result("disabled", report.results.find((r) => r.reason)?.reason ?? null),
+    ]);
+    return "disabled";
+  }
   if (report.mismatches.length === 0 || adminDisabled) {
     await db.batch([guard, checked, result("ok", undefined)]);
     return "ok";
