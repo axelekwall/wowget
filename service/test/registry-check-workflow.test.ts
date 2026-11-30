@@ -84,14 +84,16 @@ describe("recordCheck", () => {
 
   test("leaves an entry disabled by hand, and one edited during the check, alone", async () => {
     const { id } = await entry("Questie");
-    await env.DB.prepare("UPDATE registry_addons SET disabled = 'malware', updated_at = 'x' WHERE id = ?")
+    await env.DB.prepare(
+      "UPDATE registry_addons SET disabled = 'installs on no flavor (by hand)', updated_at = 'x' WHERE id = ?",
+    )
       .bind(id)
       .run();
     const installs = report("Questie", ["classic"], ["Questie"], ["is disabled, but installs on classic"]);
     expect(await recordCheck(env.DB, id, { report: installs, seen: "x" }, NOW)).toBe("ok");
-    expect((await entry("Questie")).disabled).toBe("malware");
+    expect((await entry("Questie")).disabled).toBe("installs on no flavor (by hand)");
     expect(await recordCheck(env.DB, id, { report: installs, seen: "older" }, NOW)).toBe("stale");
-    expect((await entry("Questie")).disabled).toBe("malware");
+    expect((await entry("Questie")).disabled).toBe("installs on no flavor (by hand)");
   });
 
   test("leaves the entry as it was after a failed check", async () => {
