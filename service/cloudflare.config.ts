@@ -8,9 +8,13 @@ export default defineConfig({
     observability: {
       enabled: true,
     },
+    // One origin: the API under /v1 and, from phase 3, the web pages and /admin. Only the custom
+    // domain serves the Worker, so neither workers.dev nor preview URLs expose it.
+    domains: ["wowget.axelekwall.se"],
+    workersDev: false,
+    previewUrls: false,
     env: {
-      // Replace with the id `cf d1 create` prints before the first deployment. Migrations
-      // live in ./migrations, the default of `cf d1 migrations apply`.
+      // Migrations live in ./migrations, the default of `cf d1 migrations apply`.
       DB: bindings.d1({
         name: "wowget",
         id: "00000000-0000-4000-8000-000000000000",
