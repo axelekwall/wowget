@@ -58,6 +58,9 @@ Windows and macOS when `client/` changes. `service-ci.yml` runs the service's ch
 deploy dry run when `service/` or the registry changes. `scripts-ci.yml` tests `scripts/`.
 `registry.yml` checks registry changes and updates the registry daily, `registry-suggest.yml`
 turns suggestion issues into pull requests, and `pr-title.yml` lints every PR title.
+`release.yml` builds the release with `client/build-release.ps1`, installs it with the built
+installers on all three platforms, then publishes it; on a pull request that changes the release
+it signs with a throwaway key and publishes nothing.
 
 ## Layout
 

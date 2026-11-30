@@ -42,3 +42,5 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.version.outputs.tag }}
+    secrets:
+      WOWGET_SIGNING_KEY: ${{ secrets.WOWGET_SIGNING_KEY }}
