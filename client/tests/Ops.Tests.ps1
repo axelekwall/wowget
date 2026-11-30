@@ -174,7 +174,9 @@ InModuleScope Wowget {
             Get-WgErrorCode { Invoke-WowgetInit -Options $o -Path '/x' -GameDir '/y' } | Should -Be 'usage'
             Get-WgErrorCode { Invoke-WowgetInit -Options $o -Path '' } | Should -Be 'usage'
             Get-WgErrorCode { Invoke-WowgetInit -Options $o -Portable -Path '/x' } | Should -Be 'usage'
-            Get-WgErrorCode { Invoke-WowgetInit -Options $o } | Should -Be 'not_found'
+            # A game directory that does not exist, so a real game install on this machine is not found.
+            $none = New-WgOptions $dirs -GameDirs @([System.IO.Path]::Combine($dirs.Root, 'no-game'))
+            Get-WgErrorCode { Invoke-WowgetInit -Options $none } | Should -Be 'not_found'
         }
 
         It 'writes folder targets with --portable, which another machine finds in its own game directory' {
