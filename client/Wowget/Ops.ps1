@@ -251,8 +251,10 @@ function Get-WowgetResolved {
 
 function Install-WowgetRow {
     param([Parameter(Mandatory)]$Ctx, [Parameter(Mandatory)]$Row, [Parameter(Mandatory)]$Resolved, [switch]$KeepOld)
+    # A row from reconcile --adopt names the hand-installed folders the install may replace.
+    $adopt = if ($Row.PSObject.Properties['AdoptFolders']) { [string[]]@($Row.AdoptFolders) } else { [string[]]@() }
     $result = Install-WowgetRelease -Addon $Row.Entry.Name -Resolved $Resolved -TargetDir $Row.Target.Path -Flavor $Row.Target.Flavor `
-        -CacheDir $Ctx.CacheDir -Force:$Ctx.Force -KeepOld:$KeepOld -OnEvent (Get-WowgetOption $Ctx.Options 'OnEvent')
+        -CacheDir $Ctx.CacheDir -Force:$Ctx.Force -KeepOld:$KeepOld -AdoptFolders $adopt -OnEvent (Get-WowgetOption $Ctx.Options 'OnEvent')
     [void](Get-WowgetContextMarkers $Ctx $Row.Target -Refresh)
     return $result
 }

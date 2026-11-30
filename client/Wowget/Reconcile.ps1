@@ -219,24 +219,31 @@ function Invoke-WowgetReconcile {
             $existing = if ($bySource) { $bySource } else { $byName }
             $addonName = if ($existing) { $existing.Name } else { $group.name }
             $entry = if ($existing) { $existing } else { New-WowgetAddonEntry -Name $addonName -Source $group.source }
-            $resolved = Get-WowgetResolved $ctx ([pscustomobject]@{ Entry = $entry; Target = $target })
-            $installed = Install-WowgetRelease -Addon $addonName -Resolved $resolved -TargetDir $target.Path -Flavor $target.Flavor -CacheDir $ctx.CacheDir `
-                -Force:$ctx.Force -AdoptFolders $group.folders -OnEvent (Get-WowgetOption $Options 'OnEvent')
+            $next = $null
             if (-not $existing) {
                 $targets = if ($manifest.Targets.Count -gt 1) { [string[]]@($target.Name) } else { $null }
                 $next = New-WowgetManifestObject -Targets $manifest.Targets -Addons (@($manifest.Addons) + (New-WowgetAddonEntry -Name $addonName -Source $group.source -Targets $targets))
-                [void](Save-WowgetManifest $Options.ManifestPath $read.Text $next)
             } else {
                 $on = @(Get-WowgetAddonTargets $manifest $existing)
                 if ($on -cnotcontains $target.Name) {
                     $combined = @($manifest.Targets | ForEach-Object Name | Where-Object { $on -ccontains $_ -or $_ -ceq $target.Name })
                     $copy = Copy-WowgetAddonEntry $existing
                     $copy.Targets = if ($combined.Count -lt $manifest.Targets.Count) { [string[]]$combined } else { $null }
-                    [void](Save-WowgetManifest $Options.ManifestPath $read.Text (Set-WowgetManifestAddon $manifest $existing.Name $copy))
+                    $next = Set-WowgetManifestAddon $manifest $existing.Name $copy
                 }
             }
+            # Catch an edit the manifest would reject before replacing any folders.
+            if ($null -ne $next) { [void](Assert-WowgetManifestPlanned $Options.ManifestPath $next) }
+            $row = [pscustomobject]@{ Entry = $entry; Target = $target; AdoptFolders = [string[]]@($group.folders) }
+            $manifestPath = $Options.ManifestPath
+            $text = $read.Text
+            # The hand-installed folders are kept until the manifest is saved, and put back if saving fails.
+            $done = Invoke-WowgetInstallAll -Ctx $ctx -Name $addonName -Rows @($row) -What 'adoption' -Resolve { param($r) Get-WowgetResolved $ctx $r } -Commit {
+                if ($null -ne $next) { [void](Save-WowgetManifest $manifestPath $text $next) }
+            }
+            $installed = $done[0].Installed
             $fields = [ordered]@{ name = $addonName; target = $target.Name; folders = [string[]]$installed.Folders; version = $installed.Version; source = $group.source; status = 'adopted' }
-            Add-WowgetOptionalField $fields 'leftoverDir' $installed.LeftoverDir
+            Add-WowgetOptionalField $fields 'leftoverDir' $done[0].LeftoverDir
             [pscustomobject]$fields
         } catch {
             $fields = & $withStatus $group 'error'
