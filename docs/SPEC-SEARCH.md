@@ -23,7 +23,7 @@
 |---|---|---|
 | Registry | the service's D1 database, served as `/v1/registry` | search, bare-name `add`, `reconcile`, `suggest` |
 | WoWInterface | `https://api.mmoui.com/v3/game/WOW/filelist.json`, about 8,300 entries, imported daily | search |
-| GitHub | `https://api.github.com/search/repositories?q=topic:wow-addon+<query>&sort=stars`, with the service's token | `search --github` |
+| GitHub | `https://api.github.com/search/repositories`: the query with topic `wow-addon`, no forks or archived repositories, by stars, with the service's token | `search --github` |
 
 WoWInterface catalogue fields used: `UID`, `UIName`, `UIAuthorName`,
 `UIVersion`, `UIDate` (ms epoch), `UIDownloadTotal`, `UIDownloadMonthly`,

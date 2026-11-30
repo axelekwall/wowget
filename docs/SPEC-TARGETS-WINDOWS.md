@@ -23,8 +23,8 @@
 - Each target has `flavor` and exactly one of:
   - `path`: the AddOns directory, absolute, kept verbatim;
   - `folder`: a version folder in the game directory, such as `_classic_era_`
-    (see "Folder targets"). One folder name: no separators, drive letters,
-    `.` or `..`.
+    (see "Folder targets"). One folder name: letters, digits, `_`, `-` and
+    `.`, not `.` or `..`.
 - An addon has an optional `targets` array of target names; absent means
   every target. Unknown names are a manifest error naming the addon and the
   target. An empty array is an error. `pin` and `prerelease` apply on every
@@ -47,8 +47,9 @@ repository, when the game is installed in a different place on each:
 - A folder target whose folder is in none of the candidates is **not on this
   machine**. Commands that act on every target skip it and emit a
   `target:absent` event, which the CLI prints to stderr. Naming it with
-  `--target` on a command that works on the target's files is a `not_found`
-  error, as is such a command where no selected target is on this machine.
+  `--target` on a command that works on the target's files (`add`, `list`,
+  `outdated`, `update`, `install`, `rollback`, `reconcile`, `doctor`) is a
+  `not_found` error, as is such a command where no selected target is on this machine.
 - `add` without `--target` writes no `targets` list, so the addon stays on
   every target, also those not on this machine; `install` there picks it up.
 - Two targets must not use the same AddOns directory (compared
@@ -93,7 +94,7 @@ runs on every target.
 | `add <source> [--name N] [--target T]...` | Installs into the chosen targets (default all). Writes `targets` only when a subset. The first target that fails stops the rest, the installs done in this call are rolled back, and nothing is written. |
 | `remove <name> [--target T]...` | No filter: uninstall on every target and drop the entry. With a filter: uninstall on those targets and remove them from the addon's `targets` (writing the full remaining list, since "absent" means all). If every target is removed, the entry is removed. |
 | `list [--target T]...` | One row per (addon, target) the addon belongs to, sorted by addon name then target name: name, target, version, status, source. No network. |
-| `outdated`, `update [name...]`, `install` | One row per (addon, target), each with its own status and error. Targets of the same flavor share one lookup. |
+| `outdated`, `update [name...]`, `install` | One row per (addon, target), each with its own status and error. Targets of the same flavor share one lookup. A `url:` source serves one file whatever the flavor, so all its targets share one download rather than racing onto the same cache file. |
 
 Result objects carry `target` on every row. `--json` keeps the same shape with
 rows in an array. `-t` is short for `--target`; which commands take it is in

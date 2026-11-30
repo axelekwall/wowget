@@ -64,9 +64,9 @@ discovery (phase 4). The sections that describe them say so.
   exported by the Worker, with its cron schedule in `cloudflare.config.ts`.
   Workflows retry each step on its own, keep completed steps across
   retries and restarts, and cap concurrent instances, so the service needs
-  no job table of its own. The admin Recheck action and a new suggestion
-  create an instance whose ID names the entry, so the same check never runs
-  twice at once. Steps return small summaries (the limit is 1 MiB) and write
+  no job table of its own. The admin Recheck action creates an instance whose
+  ID names the entry and the minute, so a double submit starts one check (a
+  new suggestion will do the same from 3b). Steps return small summaries (the limit is 1 MiB) and write
   their data to D1.
 - **Workers Paid** (USD $5/month base): 30 seconds of CPU per invocation and
   per Workflow step by default, up to 5 minutes; 10 million requests, 30
@@ -253,7 +253,7 @@ Response, one result per item in order:
 - Only `github:` and `wowi:` sources. Anything else is `bad_request` for that
   item.
 - The resolution rules are those of SPEC-MVP.md ("GitHub") and the
-  WoWInterface source today: `release.json` and its flavor metadata, asset
+  WoWInterface source (SPEC-MVP.md, "GitHub" and "WoWInterface"): `release.json` and its flavor metadata, asset
   name hints, pre-release handling, pins, WoWInterface file details and MD5.
   The code is in `service/src/sources/`.
 - `sha256` from the GitHub asset `digest` field when present (it reads
@@ -498,7 +498,8 @@ CREATE TABLE audit (
 - **WoWInterface catalogue**: a scheduled Workflow downloads and projects the
   catalogue fields listed in SPEC-SEARCH.md. Compare against the live D1
   catalogue and stage only changed rows and removed IDs. Apply the staged
-  changes in one D1 `batch()` after the entire import succeeds. Unchanged
+  changes atomically after the entire import succeeds (one `UPDATE` of the
+  import's status, see "Deviations in phases 0 to 2"). Unchanged
   entries remain in place. Failed or incomplete imports leave the last good
   catalogue available. Track in-progress imports in D1 and clean up
   abandoned staging data.
@@ -538,8 +539,8 @@ CREATE TABLE audit (
     Engine, and failed Workflow instances. Show aggregate operational
     counters only.
 - Every change writes an audit row: time, actor, action, entry. The actor is
-  `admin` for the admin pages, the Cloudflare job identity for scheduled
-  work, or `release` for version publication.
+  `admin` for the admin pages, `registry-check` for the scheduled registry
+  check, or `release` for version publication.
 - `POST /admin/api/version` takes the `/v1/version` document as its body,
   checks its shape and stores it as the one `app_version` row. A version older
   than the stored one is refused with `409 conflict`; the same version again
@@ -552,16 +553,17 @@ CREATE TABLE audit (
 ## Repository and deployment
 
 - One repository. `client/` for the PowerShell client, `service/` for the
-  Worker and its server-rendered public catalogue, account dashboard and
-  admin pages.
+  Worker and its server-rendered admin pages (later also the public catalogue
+  and the account dashboard).
 - Path filters: the client release workflow runs on changes under `client/`;
   `service-ci.yml` deploys `service/` on pushes to `main` that change it, with a Cloudflare API token from a GitHub secret. Commit types
   stay as AGENTS.md describes; a service-only change uses `feat(service)` or
   `fix(service)` and does not cut a client release (the release workflow
   checks the paths).
 - GitHub Actions handles CI, deployment, and release publication.
-  Catalogue ingestion, registry and suggestion checks, retries, and
-  housekeeping run on Cloudflare after deployment. GitHub and WoWInterface
+  Catalogue ingestion and registry checks with their retries run on
+  Cloudflare after deployment, and from 3b the suggestion checks and
+  housekeeping. GitHub and WoWInterface
   remain upstream addon sources.
 - Secrets live in Cloudflare and GitHub only. Setting them up is the
   maintainer's job; the repository holds none.
@@ -631,12 +633,12 @@ CREATE TABLE audit (
 
 ## Phases
 
+Phases 0 to 3a are done and deployed; 3b is next.
+
 0. Confirm the platform limits. Deploy a skeleton with `/v1/version` and
    GitHub `/v1/resolve` behind `WOWGET_API_URL`, and measure CPU and upstream
    requests on cold batches, including older flavor-compatible builds
    and pinned releases.
-Phases 0 to 3a are done and deployed; 3b is next.
-
 1. Public `/v1/resolve`, `/v1/version` and the release cache. `/v1/registry`
    served a JSON registry built from `registry/addons.toml` at deploy time,
    so the GitHub registry check, daily update and suggestion workflows kept
@@ -646,7 +648,7 @@ Phases 0 to 3a are done and deployed; 3b is next.
 
 Phases 0 to 2 are the service side of the vertical slice (see
 SPEC-POWERSHELL.md, "Phases"): no accounts, admin interface, suggestion
-queue or web pages yet.
+queue or web pages.
 
 3. Phase 3 is split around the 1.0 release (decided 2026-11-30):
    - **3a, before 1.0.** Move the registry into D1 with one import and

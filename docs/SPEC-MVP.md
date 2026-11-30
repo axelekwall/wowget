@@ -54,8 +54,7 @@ rows, are in SPEC-POWERSHELL.md, "Installer". The rules behind them:
 
 1. Downloads go through the cache. A cached file is reused when it is a
    readable zip and matches the hash the source published, if any; a cached
-   file that is not a readable zip is deleted and fetched again. A body
-   shorter than its `Content-Length` is a network error.
+   file that is not a readable zip is deleted and fetched again.
 2. Extraction goes into a temp directory inside the AddOns directory, so the
    final move is a rename on the same filesystem. The temp directory is
    always removed.
@@ -102,9 +101,9 @@ Resolved by the service (`service/src/sources/github.ts`) with its own token.
   the release has no build for it (a `flavor` error).
 - Without a usable `release.json`, the `.zip` assets decide, and the client
   checks the TOC files. One zip is used. Several: the first flavor hint that
-  names exactly one of them wins (for example `forever` then `camelot`,
-  `mainline`, `retail` or `standard`), preferring builds that are not
-  `nolib`; else a single build with libraries among `nolib` variants; else
+  names exactly one of them wins, preferring builds that are not `nolib`
+  (`flavorHints` in `github.ts`; Forever: `forever`, `camelot`; mainline:
+  `mainline`, `retail`, `standard`); else a single build with libraries among `nolib` variants; else
   an error listing the asset names.
 - A release without a usable zip is an error with the release URL.
 - The service hitting GitHub's rate limit is a `rate_limited` error.

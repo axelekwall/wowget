@@ -78,7 +78,9 @@ UI, were replaced on 2026-11-20.
 These replace the stack, state and manifest-writing decisions of 2026-11-01,
 the terminal UI of 2026-11-02, and the registry file and suggestion workflow of
 the Bun client. Details in [SPEC-POWERSHELL.md](SPEC-POWERSHELL.md) and
-[SPEC-SERVICE.md](SPEC-SERVICE.md).
+[SPEC-SERVICE.md](SPEC-SERVICE.md). The suggestion queue and the public web
+catalogue (3b), and accounts, the dashboard, device sync and catalogue
+contributions (phase 4) are decided here but not built yet.
 
 - **Why the stack changes.** Windows 11 Smart App Control blocked
   `wowget self-update` on a machine in enforcement mode: the compiled Bun

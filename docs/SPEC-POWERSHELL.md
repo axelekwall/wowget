@@ -2,7 +2,7 @@
 
 Replaced the Bun and TypeScript client in 1.0.0. It builds on the older specs
 [SPEC-MVP.md](SPEC-MVP.md) (flavors, zips, installs and sources),
-[SPEC-TARGETS-WINDOWS.md](SPEC-TARGETS-WINDOWS.md) (targets) and
+[SPEC-TARGETS-WINDOWS.md](SPEC-TARGETS-WINDOWS.md) (targets),
 [SPEC-SEARCH.md](SPEC-SEARCH.md) (search and the registry) and
 [SPEC-REGISTRY-SUGGEST.md](SPEC-REGISTRY-SUGGEST.md) (`wowget suggest`); where
 they disagree, this file wins. "As today" below means as the Bun client did.
@@ -852,7 +852,7 @@ Keep tokens out of URLs, logs, and command output.
 - Pester 5 and PSScriptAnalyzer, installed in CI only.
 - CI runs tests on Linux, Windows and macOS with the pinned PowerShell from
   `runtime.json`. Tests use explicit temp directories and a fake HTTP
-  layer. Live tests require `WOWGET_LIVE_TESTS=1`.
+  layer. There are no live tests.
 - Installer smoke checks run the real launchers in temp roots and verify
   `wowget --version` and help output.
 - Sync tests (phase 4) cover local edits since the last report, retries after an
@@ -863,7 +863,8 @@ Keep tokens out of URLs, logs, and command output.
 
 ## Phases
 
-Phases 0 to 3 are done: 1.0.0 is the account-free release. Phase 4 is next.
+Phases 0 to 3 are done: 1.0.0 is the account-free release. Next, `suggest`
+moves to the suggestion queue with service phase 3b; then phase 4.
 
 0. **Prototype**, before any port. On Windows 11 with Smart App Control
    enabled and on macOS, check the pinned runtime and its signatures, the
@@ -955,8 +956,8 @@ the measurements the open service decisions need.
 
 - A terminal UI or desktop GUI.
 - Windows PowerShell 5.1.
-- Signing the scripts. Validate launch behavior under Smart App Control in
-  phase 0.
+- Signing the scripts. Phase 0 showed that unsigned scripts run under Smart
+  App Control.
 - Keeping the Bun client beside the PowerShell client after the switch.
 - Background sync, shared manifest tokens, or remote execution outside a
   user's explicit `wowget sync`.
