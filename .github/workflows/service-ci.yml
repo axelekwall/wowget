@@ -17,9 +17,11 @@ on:
 permissions:
   contents: read
 
+# Pull requests cancel their older runs. Pushes to main queue in one group, so deployments run in
+# order and none is cut off part-way.
 concurrency:
-  group: service-ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'push' && 'service-deploy' || format('service-ci-{0}', github.event.pull_request.number) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   CF_SEND_TELEMETRY: "false"
@@ -45,3 +47,17 @@ jobs:
       - run: vp run check
       - run: vp run test
       - run: vp run deploy:check
+      # A push to main deploys: D1 migrations first, since they only add to the schema the running
+      # Worker uses, then the build checked above.
+      - name: Apply D1 migrations
+        if: github.event_name == 'push'
+        run: vp run migrate:remote
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Deploy
+        if: github.event_name == 'push'
+        run: vp run deploy:prebuilt
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

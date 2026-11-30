@@ -34,6 +34,7 @@ vp run test              Vitest in the Workers runtime, with local D1
 vp run build             cf build: the Worker into .cloudflare/output/
 vp run deploy            cf deploy: build and upload (needs Cloudflare credentials)
 vp run deploy:check      build, then a cf deploy dry run that checks the bindings (what CI runs)
+vp run deploy:prebuilt   cf deploy of that build (what CI runs on main, with Cloudflare credentials)
 vp run dev               cf dev: the Worker in workerd through the Cloudflare Vite plugin
 vp check --fix           format and apply lint fixes
 vp run migrate:local     apply migrations/ to the local D1 database (migrate:remote: Cloudflare's)
@@ -55,7 +56,8 @@ use the same versions.
 
 CI: `client-ci.yml` runs Pester, PSScriptAnalyzer and the installer smoke test on Linux,
 Windows and macOS when `client/` changes. `service-ci.yml` runs the service's check, tests and
-deploy dry run when `service/` or the registry changes. `scripts-ci.yml` tests `scripts/`.
+deploy dry run when `service/` or the registry changes, and on `main` applies the D1 migrations
+and deploys to wowget.axelekwall.se. `scripts-ci.yml` tests `scripts/`.
 `registry.yml` checks registry changes and updates the registry daily, `registry-suggest.yml`
 turns suggestion issues into pull requests, and `pr-title.yml` lints every PR title.
 `release.yml` builds the release with `client/build-release.ps1`, installs it with the built

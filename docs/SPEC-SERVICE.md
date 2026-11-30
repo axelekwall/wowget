@@ -115,8 +115,12 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 - The catalogue import is the `CatalogueImport` Workflow (`src/catalogue/`), scheduled daily
   at 05:30 UTC with a concurrency limit of one. `scripts/import-catalogue.ts` runs the same
   import through `cf d1 raw` to load a local database for development.
-- `service-ci.yml` runs `vp run check`, `vp run test` and `vp run deploy:check`. There is no
-  deploy workflow yet.
+- `service-ci.yml` runs `vp run check`, `vp run test` and `vp run deploy:check` on every
+  change. On a push to `main` it then applies the D1 migrations (`vp run migrate:remote`) and
+  deploys the build it checked (`vp run deploy:prebuilt`, `cf deploy --prebuilt --mode
+  production`). Pushes queue in one concurrency group, so deployments run in order.
+- `cloudflare.config.ts` serves the Worker on the custom domain `wowget.axelekwall.se` only:
+  `workersDev` and `previewUrls` are off.
 
 ### Deviations in phases 0 to 2
 
@@ -480,8 +484,8 @@ CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- versi
   Worker and its server-rendered public catalogue, account dashboard and
   admin pages.
 - Path filters: the client release workflow runs on changes under `client/`;
-  a `service-deploy.yml` workflow deploys `service/` on pushes to `main` that
-  change it, with a Cloudflare API token from a GitHub secret. Commit types
+  `service-ci.yml` deploys `service/` on pushes to `main` that change it or
+  `registry/addons.toml`, with a Cloudflare API token from a GitHub secret. Commit types
   stay as AGENTS.md describes; a service-only change uses `feat(service)` or
   `fix(service)` and does not cut a client release (the release workflow
   checks the paths).
@@ -491,13 +495,28 @@ CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- versi
   remain upstream addon sources.
 - Secrets live in Cloudflare and GitHub only. Setting them up is the
   maintainer's job; the repository holds none.
+- One-time setup before the first deployment, by the maintainer:
+  1. `cf d1 create wowget` in `service/`, and the printed id in the `DB`
+     binding of `cloudflare.config.ts` (an id, not a secret).
+  2. A Cloudflare API token for the account with Workers Scripts edit, D1
+     edit, and Workers Routes edit on the zone of the custom domain (Workers
+     Custom Domains create its DNS record and certificate). It goes into the
+     GitHub secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+  3. The first deployment, from `service/` with `cf auth login` or that token:
+     `vp run migrate:remote`, then `vp run deploy`. Later pushes to `main`
+     deploy by themselves.
+  4. The Worker secrets, set once and kept across deployments:
+     `cf workers secrets update <NAME> --worker wowget --type secret_text
+     --text <value>` for `GITHUB_TOKEN` and `IP_HASH_SALT` (a long random
+     string). Without them the Worker runs with unauthenticated
+     GitHub requests and the public development salt.
 
   | Secret | Where | Used for |
   |---|---|---|
   | GitHub token, read-only public access | Worker | `/v1/resolve`, GitHub search |
   | IP-hash salt | Worker | rate-limit keys |
   | Access service token (client id and secret) | GitHub Actions | release publication calling `/admin/api/version` |
-  | Cloudflare API token, Workers Scripts and D1 edit | GitHub Actions | deploying the service and applying D1 migrations |
+  | Cloudflare API token (Workers Scripts, D1 and Workers Routes edit) and the account id, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions | deploying the service and applying D1 migrations |
   | Release signing key (ECDSA P-256 private key), `WOWGET_SIGNING_KEY` | GitHub Actions, release build job only | signing release zips |
   | Better Auth secret | Worker | signing and encrypting dashboard sessions and auth tokens |
 

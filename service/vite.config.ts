@@ -29,6 +29,8 @@ export default defineConfig({
       build: { command: "cf build", dependsOn: ["registry"], cache: false },
       dev: { command: "cf dev", dependsOn: ["registry"], cache: false },
       deploy: { command: "cf deploy", dependsOn: ["registry"], cache: false },
+      // Deploys the build deploy:check checked, so CI uploads exactly what it tested.
+      "deploy:prebuilt": { command: "cf deploy --prebuilt --mode production", cache: false },
       "deploy:check": {
         command: "cf deploy --prebuilt --mode production --dry-run",
         dependsOn: ["build"],
