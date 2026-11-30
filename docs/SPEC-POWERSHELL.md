@@ -357,9 +357,10 @@ Rules carried over from the Bun client:
   `source` or `flavor` for that row, anything else to `network`. A per-item
   `not_found` or `bad_request` (an unknown repository or pin) is also `source`
   for that row, since it says nothing about the network.
-- `Http.ps1` is the only file that calls `Invoke-WebRequest`. Tests replace
-  it with a fake through a module-scoped variable, the same role `fakeFetch`
-  plays today.
+- `Http.ps1` is the only file that makes HTTP requests, through
+  `System.Net.Http.HttpClient` (see "Sources" for the limits it enforces).
+  Tests replace it with a fake through a module-scoped variable, the same
+  role `fakeFetch` plays today; the fake's bodies still pass the byte limits.
 - No `Add-Type` with C# source: it compiles an unsigned DLL at run time, which
   Smart App Control may block. Use cmdlets and existing .NET types only.
 - File writes use .NET (`[IO.File]::WriteAllText` with UTF-8 without BOM) and
@@ -511,8 +512,17 @@ url: sources write the cache.
   `release-assets.githubusercontent.com`, `cdn.wowinterface.com` (the exact
   list is fixed in phase 0 from real responses). Anything else is a `source`
   error, and nothing is downloaded.
-- Downloads follow redirects by hand (`-MaximumRedirection 0`, at most 5
+- Downloads follow redirects by hand (no automatic redirects, at most 5
   hops), and every hop must be `https` on an allowed host.
+- Every request is bounded. Connecting and receiving the response headers
+  take at most 30 seconds, and reading the body may go at most 120 seconds
+  without data. The whole request has a deadline: 300 seconds for API
+  calls, 1800 seconds for downloads (a 110 MB runtime archive at about
+  0.5 Mbit/s). Bodies are counted while they are read, so a missing or wrong
+  `Content-Length` changes nothing: API responses stop at 16 MiB, downloads
+  (addon zips, `url:` files, runtime archives) at 256 MiB, and a declared
+  `Content-Length` over the limit fails before reading. Each is a `network`
+  error, and a partly written download is deleted.
 - The client verifies the `sha256` or `md5` the service returns, as today.
   When the service returns neither, the client records the SHA-256 it
   computed.
@@ -531,7 +541,13 @@ The steps of SPEC-MVP.md, "Installer", with markers in place of state rows:
 
 1. Download into `<cache>/<addon>/<releaseId>/<filename>`, verify.
 2. Extract into `<AddOns>/.wowget-tmp-<random>/` with
-   `System.IO.Compression.ZipFile`, rejecting absolute paths and `..`.
+   `System.IO.Compression.ZipFile`, rejecting absolute paths and `..`. A zip
+   may hold at most 50,000 entries and unpack to at most 1 GiB: both are
+   checked on the sizes the archive declares before anything is written, and
+   the unpacked size again on the bytes read while extracting. Either is a
+   `zip` error; the file being written is deleted and the temporary
+   directory removed. The readability check before the checksums reads every
+   entry under the same limits.
 3. Normalise to addon folders (unchanged rules).
 4. Flavor check per folder unless the service returned `flavorVerified`.
 5. Ownership check through markers.

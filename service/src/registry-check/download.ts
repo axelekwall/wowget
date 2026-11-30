@@ -1,7 +1,7 @@
 import { WowgetError } from "../errors.ts";
 import type { FetchFn } from "../http.ts";
 import type { Resolved } from "../sources/types.ts";
-import { readZip } from "./addons.ts";
+import { formatBytes, readZip, ZIP_LIMITS, type ZipLimits } from "./addons.ts";
 
 const hex = (buffer: ArrayBuffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -46,10 +46,57 @@ function downloadError(url: string, err: unknown): WowgetError {
   });
 }
 
-async function download(url: string, fetchFn: FetchFn): Promise<Uint8Array> {
+/**
+ * Limits on a download. The archive is held in memory, so its cap stays well under the Worker's
+ * 128 MB; a larger archive is a "network" error, which leaves the entry's last verified values.
+ */
+export interface DownloadLimits extends ZipLimits {
+  maxArchiveBytes: number;
+  /** The whole request, body included. */
+  timeoutMs: number;
+}
+
+export const DOWNLOAD_LIMITS: DownloadLimits = {
+  ...ZIP_LIMITS,
+  maxArchiveBytes: 64 * 1024 * 1024,
+  timeoutMs: 120_000,
+};
+
+function tooLarge(url: string, max: number): WowgetError {
+  return new WowgetError("network", `Download of ${url} is larger than the limit of ${formatBytes(max)}.`);
+}
+
+/** Reads the body, throwing as soon as more than `max` bytes arrive, whatever length was declared. */
+async function readBody(url: string, response: Response, declared: number | undefined, max: number) {
+  if (!response.body) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  let buffer = new Uint8Array(Math.min(declared ?? 1024 * 1024, max));
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (length + value.length > max) throw tooLarge(url, max);
+      if (length + value.length > buffer.length) {
+        const grown = new Uint8Array(Math.min(Math.max(buffer.length * 2, length + value.length), max));
+        grown.set(buffer.subarray(0, length));
+        buffer = grown;
+      }
+      buffer.set(value, length);
+      length += value.length;
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    if (err instanceof WowgetError) throw err;
+    throw downloadError(url, err);
+  }
+  return buffer.subarray(0, length);
+}
+
+async function download(url: string, fetchFn: FetchFn, limits: DownloadLimits): Promise<Uint8Array> {
   let response: Response;
   try {
-    response = await fetchFn(url, { redirect: "follow" });
+    response = await fetchFn(url, { redirect: "follow", signal: AbortSignal.timeout(limits.timeoutMs) });
   } catch (err) {
     throw downloadError(url, err);
   }
@@ -59,29 +106,34 @@ async function download(url: string, fetchFn: FetchFn): Promise<Uint8Array> {
   }
   const lengthHeader = Number(response.headers.get("content-length"));
   const total = Number.isFinite(lengthHeader) && lengthHeader > 0 ? lengthHeader : undefined;
-  let bytes: Uint8Array;
-  try {
-    bytes = new Uint8Array(await response.arrayBuffer());
-  } catch (err) {
-    throw downloadError(url, err);
-  }
   // With a content encoding the declared length is that of the encoded body.
-  if (total !== undefined && !response.headers.has("content-encoding") && bytes.length < total) {
-    throw new WowgetError("network", `Download of ${url} ended after ${bytes.length} of ${total} bytes.`);
+  const declared = response.headers.has("content-encoding") ? undefined : total;
+  if (declared !== undefined && declared > limits.maxArchiveBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw tooLarge(url, limits.maxArchiveBytes);
+  }
+  const bytes = await readBody(url, response, declared, limits.maxArchiveBytes);
+  if (declared !== undefined && bytes.length < declared) {
+    throw new WowgetError("network", `Download of ${url} ended after ${bytes.length} of ${declared} bytes.`);
   }
   return bytes;
 }
 
 /**
- * Downloads the release zip and checks it: it must be a readable zip ("zip" error, or "network"
- * when the source served a web page instead) and match the SHA-256 and MD5 the source lists
- * ("network" error).
+ * Downloads the release zip and checks it: it must be a zip whose entry list and .toc files can be
+ * read within `limits` ("zip" error, or "network" when the source served a web page instead) and
+ * match the SHA-256 and MD5 the source lists ("network" error). A download over the size cap or
+ * past the deadline is a "network" error.
  */
-export async function downloadZip(resolved: Resolved, fetchFn: FetchFn = globalThis.fetch): Promise<Uint8Array> {
-  const bytes = await download(resolved.downloadUrl, fetchFn);
+export async function downloadZip(
+  resolved: Resolved,
+  fetchFn: FetchFn = globalThis.fetch,
+  limits: DownloadLimits = DOWNLOAD_LIMITS,
+): Promise<Uint8Array> {
+  const bytes = await download(resolved.downloadUrl, fetchFn, limits);
   // Checked before the checksums, so a web page served in place of the zip is not reported as corruption.
   try {
-    readZip(bytes);
+    readZip(bytes, limits);
   } catch (err) {
     throw webPageError(resolved, bytes) ?? err;
   }

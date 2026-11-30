@@ -1,10 +1,10 @@
 import { zipSync } from "fflate";
 import { describe, expect, test } from "vite-plus/test";
-import { CachedHttp } from "../src/http.ts";
+import { CachedHttp, type FetchFn } from "../src/http.ts";
 import { normaliseName, parseRegistry } from "../src/registry.ts";
-import { extractAddons, folderSupportsFlavor } from "../src/registry-check/addons.ts";
+import { extractAddons, folderSupportsFlavor, ZIP_LIMITS } from "../src/registry-check/addons.ts";
 import { checkEntry, disabledReason } from "../src/registry-check/check.ts";
-import { downloadZip, md5Hex } from "../src/registry-check/download.ts";
+import { DOWNLOAD_LIMITS, downloadZip, md5Hex } from "../src/registry-check/download.ts";
 import { fakeFetch, json } from "./helpers/fetch.ts";
 
 const text = (s: string) => new TextEncoder().encode(s);
@@ -103,6 +103,48 @@ describe("extractAddons", () => {
   });
 });
 
+/** Rewrites the uncompressed size the central directory of `zip` declares for `name`. */
+function setDeclaredSize(zip: Uint8Array, name: string, size: number): Uint8Array {
+  const out = zip.slice();
+  const view = new DataView(out.buffer);
+  for (let i = 0; i + 46 <= out.length; i++) {
+    if (view.getUint32(i, true) !== 0x02014b50) continue;
+    const nameLength = view.getUint16(i + 28, true);
+    if (new TextDecoder().decode(out.subarray(i + 46, i + 46 + nameLength)) !== name) continue;
+    view.setUint32(i + 24, size, true);
+    return out;
+  }
+  throw new Error(`no central directory entry ${name}`);
+}
+
+describe("zip limits", () => {
+  const big = zipSync({ "Foo/Foo.toc": text("## Interface: 11507\n"), "Foo/big.lua": new Uint8Array(5000) });
+
+  test("refuse a small zip that unpacks past the limit and one with too many entries", () => {
+    expect(big.length).toBeLessThan(1000);
+    expect(() => extractAddons(big, { ...ZIP_LIMITS, maxUnpackedBytes: 1024 })).toThrow(
+      expect.objectContaining({
+        code: "zip",
+        message: expect.stringContaining("unpacks to more than the limit of 1 KiB"),
+      }),
+    );
+    expect(() => extractAddons(big, { ...ZIP_LIMITS, maxEntries: 1 })).toThrow(
+      expect.objectContaining({ code: "zip", message: expect.stringContaining("more than the limit of 1 entries") }),
+    );
+    expect(() => extractAddons(big, { ...ZIP_LIMITS, maxTocBytes: 4 })).toThrow(
+      expect.objectContaining({ code: "zip", message: expect.stringContaining(".toc files") }),
+    );
+  });
+
+  test("inflate only .toc files, and no more than each declares", () => {
+    const [folder] = extractAddons(big);
+    expect(folder!.files.get("big.lua")).toBeUndefined();
+    expect(new TextDecoder().decode(folder!.files.get("Foo.toc"))).toBe("## Interface: 11507\n");
+    const [understated] = extractAddons(setDeclaredSize(big, "Foo/Foo.toc", 5));
+    expect(understated!.files.get("Foo.toc")!.length).toBeLessThanOrEqual(5);
+  });
+});
+
 describe("folderSupportsFlavor", () => {
   const folder = (files: Record<string, string>) => ({
     name: "Foo",
@@ -162,6 +204,44 @@ describe("downloadZip", () => {
     await expect(downloadZip({ ...resolved, downloadUrl: "https://dl/missing" }, fetch)).rejects.toMatchObject({
       code: "network",
       message: expect.stringContaining("HTTP 404"),
+    });
+  });
+
+  test("stops reading a body over the cap, with or without a Content-Length", async () => {
+    let cancelled = false;
+    const endless = () =>
+      new Response(
+        new ReadableStream({
+          pull: (controller) => controller.enqueue(new Uint8Array(1024)),
+          cancel: () => {
+            cancelled = true;
+          },
+        }),
+      );
+    const limits = { ...DOWNLOAD_LIMITS, maxArchiveBytes: 4096 };
+    const { fetch } = fakeFetch({
+      "https://dl/endless": endless,
+      "https://dl/declared": () => new Response(zip, { headers: { "content-length": "5000" } }),
+    });
+    await expect(downloadZip({ ...resolved, downloadUrl: "https://dl/endless" }, fetch, limits)).rejects.toMatchObject({
+      code: "network",
+      message: expect.stringContaining("larger than the limit of 4 KiB"),
+    });
+    expect(cancelled).toBe(true);
+    await expect(downloadZip({ ...resolved, downloadUrl: "https://dl/declared" }, fetch, limits)).rejects.toMatchObject(
+      {
+        code: "network",
+        message: expect.stringContaining("larger than the limit"),
+      },
+    );
+  });
+
+  test("gives up on a download past its deadline", async () => {
+    const hanging: FetchFn = (_input, init) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    await expect(downloadZip(resolved, hanging, { ...DOWNLOAD_LIMITS, timeoutMs: 20 })).rejects.toMatchObject({
+      code: "network",
+      message: expect.stringContaining("Download of https://dl/42 failed"),
     });
   });
 

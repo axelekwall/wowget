@@ -11,10 +11,13 @@ import {
   type Support,
 } from "../flavor.ts";
 
-/** An addon folder found in a zip, with the files directly inside it by name. */
+/**
+ * An addon folder found in a zip, with the files directly inside it by name. Only .toc files have
+ * their contents; the others map to undefined.
+ */
 export interface AddonFolder {
   name: string;
-  files: Map<string, Uint8Array>;
+  files: Map<string, Uint8Array | undefined>;
 }
 
 /** Splits a zip entry name into safe path segments, or throws on absolute paths and "..". */
@@ -30,26 +33,83 @@ function entrySegments(name: string): string[] {
   return segments;
 }
 
-/** Decompresses every entry of `bytes`, throwing a "zip" error when that fails. */
-export function readZip(bytes: Uint8Array): Record<string, Uint8Array> {
+/** Limits on what an archive may unpack to; the entry count and unpacked size match the client's. */
+export interface ZipLimits {
+  maxEntries: number;
+  maxUnpackedBytes: number;
+  /** The .toc files are the only ones inflated, so they are all that is held in memory. */
+  maxTocBytes: number;
+}
+
+export const ZIP_LIMITS: ZipLimits = {
+  maxEntries: 50_000,
+  maxUnpackedBytes: 1024 * 1024 * 1024,
+  maxTocBytes: 16 * 1024 * 1024,
+};
+
+const isToc = (name: string) => name.toLowerCase().endsWith(".toc");
+
+export const formatBytes = (n: number) =>
+  n >= 1024 * 1024 && n % (1024 * 1024) === 0
+    ? `${n / (1024 * 1024)} MiB`
+    : n >= 1024 && n % 1024 === 0
+      ? `${n / 1024} KiB`
+      : `${n} bytes`;
+
+/**
+ * Reads the entry names of `bytes` and the contents of its .toc files, the only files the check
+ * reads; other names map to undefined. Throws a "zip" error when the archive cannot be read or
+ * declares more entries or unpacked bytes than `limits`. fflate inflates an entry into a buffer of
+ * its declared size, so no entry unpacks to more than it declares.
+ */
+export function readZip(bytes: Uint8Array, limits: ZipLimits = ZIP_LIMITS): Map<string, Uint8Array | undefined> {
+  const names: string[] = [];
+  let unpacked = 0;
+  let tocBytes = 0;
+  let inflated: Record<string, Uint8Array>;
   try {
-    return unzipSync(bytes);
+    inflated = unzipSync(bytes, {
+      filter: (file) => {
+        names.push(file.name);
+        unpacked += file.originalSize;
+        if (names.length > limits.maxEntries) {
+          throw new WowgetError("zip", `Refusing zip: it has more than the limit of ${limits.maxEntries} entries.`);
+        }
+        if (unpacked > limits.maxUnpackedBytes) {
+          throw new WowgetError(
+            "zip",
+            `Refusing zip: it unpacks to more than the limit of ${formatBytes(limits.maxUnpackedBytes)}.`,
+          );
+        }
+        if (!isToc(file.name)) return false;
+        tocBytes += file.originalSize;
+        if (tocBytes > limits.maxTocBytes) {
+          throw new WowgetError(
+            "zip",
+            `Refusing zip: its .toc files unpack to more than the limit of ${formatBytes(limits.maxTocBytes)}.`,
+          );
+        }
+        return true;
+      },
+    });
   } catch (err) {
+    if (err instanceof WowgetError) throw err;
     throw new WowgetError("zip", `Could not read zip: ${err instanceof Error ? err.message : String(err)}`, {
       cause: err,
     });
   }
+  return new Map(names.map((name) => [name, inflated[name]]));
 }
 
-/** The zip as a directory tree: file contents and directories by "/"-joined path. */
+/** The zip as a directory tree: file contents (.toc files only) and directories by "/"-joined path. */
 interface Tree {
-  files: Map<string, Uint8Array>;
+  files: Map<string, Uint8Array | undefined>;
   dirs: Set<string>;
 }
 
 /** Reads `bytes` into a tree. Every entry is checked before any is used. */
-function readTree(bytes: Uint8Array): Tree {
-  const plan = Object.entries(readZip(bytes)).map(([name, data]) => ({
+function readTree(bytes: Uint8Array, limits?: ZipLimits): Tree {
+  const plan = [...readZip(bytes, limits)].map(([name, data]) => ({
     segments: entrySegments(name),
     isDir: name.endsWith("/") || name.endsWith("\\"),
     data,
@@ -75,23 +135,23 @@ function subdirectories(tree: Tree, dir: string): string[] {
     .sort();
 }
 
-function filesIn(tree: Tree, dir: string): Map<string, Uint8Array> {
-  const out = new Map<string, Uint8Array>();
+function filesIn(tree: Tree, dir: string): Map<string, Uint8Array | undefined> {
+  const out = new Map<string, Uint8Array | undefined>();
   for (const [path, data] of tree.files) {
     if (parentOf(path) === dir && !tree.dirs.has(path)) out.set(baseOf(path), data);
   }
   return out;
 }
 
-const hasOwnToc = (name: string, files: Map<string, Uint8Array>) =>
+const hasOwnToc = (name: string, files: Map<string, Uint8Array | undefined>) =>
   [...files.keys()].some((file) => tocSuffixFor(file, name) !== undefined);
 
 /**
  * Finds the addon folders in a zip: those at the top level, or, when the top level is a single
  * directory that is not an addon folder, those one level below it.
  */
-export function extractAddons(bytes: Uint8Array): AddonFolder[] {
-  const tree = readTree(bytes);
+export function extractAddons(bytes: Uint8Array, limits?: ZipLimits): AddonFolder[] {
+  const tree = readTree(bytes, limits);
   const collect = (dir: string) => {
     const found: AddonFolder[] = [];
     for (const name of subdirectories(tree, dir)) {
@@ -122,7 +182,7 @@ const sameSuffix = (list: string[], suffix: string) => list.some((s) => s.toLowe
 export function folderSupportsFlavor(folder: AddonFolder, flavor: Flavor): Support {
   const tocs = [...folder.files]
     .map(([file, data]) => ({ data, suffix: tocSuffixFor(file, folder.name) }))
-    .filter((t): t is { data: Uint8Array; suffix: string } => t.suffix !== undefined);
+    .filter((t): t is { data: Uint8Array; suffix: string } => t.suffix !== undefined && t.data !== undefined);
   if (tocs.length === 0) return "unknown";
   const own = OWN_SUFFIXES[flavor];
   const family = FAMILY_SUFFIXES[flavor];

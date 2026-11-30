@@ -453,6 +453,15 @@ CREATE TABLE audit (
   an audit row with the actor `registry-check`. Each entry's latest result
   (time, outcome, what changed or why it failed) is kept in
   `registry_checks` and shown on the admin pages.
+- **Check limits**: a download has 120 seconds, body included, and stops at
+  64 MiB, counted while reading whatever `Content-Length` says, since the
+  archive is held in the Worker's 128 MB of memory. Either is an upstream
+  failure that retries and keeps the entry's last values, not a reason to
+  disable it. The zip is read from its entry list with the client's limits,
+  at most 50,000 entries and 1 GiB declared unpacked size, and only its
+  `.toc` files are inflated (at most 16 MiB of them), each into a buffer of
+  its declared size. Going over a zip limit means the client would refuse
+  the zip too, so it counts as not installing.
 - **WoWInterface catalogue**: a scheduled Workflow downloads and projects the
   catalogue fields listed in SPEC-SEARCH.md. Compare against the live D1
   catalogue and stage only changed rows and removed IDs. Apply the staged
