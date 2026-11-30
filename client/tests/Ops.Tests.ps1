@@ -241,27 +241,30 @@ InModuleScope Wowget {
         It 'updates every target of an addon, or none when a later target fails' {
             $paths = New-WgManifest $dirs ([ordered]@{ era = 'classic'; forever = 'forever' })
             [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v1' -Folders @{ Foo = '' })
+            [void](Add-WgRelease -Source 'github:a/Bar' -ReleaseId 'v1' -Folders @{ Bar = '' })
             [void](Invoke-WowgetAdd -Options (New-WgOptions $dirs) -Source 'github:a/Foo')
+            [void](Invoke-WowgetAdd -Options (New-WgOptions $dirs) -Source 'github:a/Bar')
             [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v2' -Folders @{ Foo = ''; FooData = '' })
+            [void](Add-WgRelease -Source 'github:a/Bar' -ReleaseId 'v2' -Folders @{ Bar = '' })
             $blocker = New-WgDir $dirs @('wow', 'forever', 'Interface', 'AddOns', 'FooData')
             $before = [System.IO.File]::ReadAllText($dirs.Manifest)
 
             $failed = Invoke-WowgetUpdate -Options (New-WgOptions $dirs)
-            $failed.addons.status | Should -Be @('error', 'error')
-            $failed.addons[0].error | Should -Match '^forever:'
-            Get-WgFolders $paths.era | Should -Be @('Foo')
+            ($failed.addons | ForEach-Object { "$($_.name)@$($_.target)=$($_.status)" }) | Should -Be @('Bar@era=updated', 'Bar@forever=updated', 'Foo@era=error', 'Foo@forever=error')
+            $failed.addons[2].error | Should -Match '^forever:'
+            Get-WgFolders $paths.era | Should -Be @('Bar', 'Foo')
             $marker = (Read-WowgetMarker ([System.IO.Path]::Combine($paths.era, 'Foo'))).Marker
             $marker.ReleaseId | Should -Be 'v1'
             [System.IO.File]::ReadAllText([System.IO.Path]::Combine($paths.era, 'Foo', 'code.lua')) | Should -Be 'v1'
-            Get-WgFolders $paths.forever | Should -Be @('Foo', 'FooData')
+            Get-WgFolders $paths.forever | Should -Be @('Bar', 'Foo', 'FooData')
             [System.IO.File]::ReadAllText($dirs.Manifest) | Should -BeExactly $before
             Get-WowgetCachedZipPath $dirs.Cache 'Foo' 'v1' $marker.Filename | Should -Exist
 
             [System.IO.Directory]::Delete($blocker, $true)
             $updated = Invoke-WowgetUpdate -Options (New-WgOptions $dirs)
-            $updated.addons.status | Should -Be @('updated', 'updated')
-            Get-WgFolders $paths.era | Should -Be @('Foo', 'FooData')
-            Get-WgFolders $paths.forever | Should -Be @('Foo', 'FooData')
+            ($updated.addons | ForEach-Object { "$($_.name)=$($_.status)" }) | Should -Be @('Bar=current', 'Bar=current', 'Foo=updated', 'Foo=updated')
+            Get-WgFolders $paths.era | Should -Be @('Bar', 'Foo', 'FooData')
+            Get-WgFolders $paths.forever | Should -Be @('Bar', 'Foo', 'FooData')
             (Read-WowgetMarker ([System.IO.Path]::Combine($paths.forever, 'Foo'))).Marker.Previous.ReleaseId | Should -Be 'v1'
         }
 

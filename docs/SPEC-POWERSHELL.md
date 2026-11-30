@@ -548,8 +548,9 @@ of them or none. `add`, `pin`, `rollback`, `update`, `remove` and
 `<AddOns>/.wowget-old-<random>/` until every target is done and the manifest
 edit, if any, is saved, and delete them only then. When a target or the
 manifest save fails, every target already changed is put back in reverse
-order and the command fails with that error (prefixed with the target name
-when the command covers several), and the manifest stays as it was. `update`
+order and the command fails with that error, and the manifest stays as it
+was. An install error is prefixed with the target name when the command
+installs on several targets. `update`
 does this per addon: when one target of an addon fails to install, the
 addon's other targets are put back and each of its rows reports the error,
 while other addons carry on. A row that fails to resolve does not hold back
