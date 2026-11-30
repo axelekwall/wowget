@@ -113,10 +113,15 @@ if [ ! -x "$root/runtime/$rt_version/pwsh" ]; then
   rm -rf "$root/runtime/$rt_version"
   mv "$tmp/runtime" "$root/runtime/$rt_version"
 fi
+# Reinstalling the same version moves the working copy aside; it goes back if the new one cannot
+# take its place, since the exit trap deletes everything under $tmp.
 if [ -d "$root/app/$version" ]; then
   mv "$root/app/$version" "$tmp/app-old"
 fi
-mv "$tmp/app" "$root/app/$version"
+if ! mv "$tmp/app" "$root/app/$version"; then
+  if [ -d "$tmp/app-old" ]; then mv "$tmp/app-old" "$root/app/$version" || true; fi
+  fail "could not move wowget $version into $root/app; the installed version is unchanged"
+fi
 
 # The launcher, with the install root filled in.
 mkdir -p "$bin"

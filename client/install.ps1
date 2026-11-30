@@ -127,8 +127,15 @@ function Install-Wowget {
         }
         New-Item -ItemType Directory -Force -Path (Join-Path $root 'app') | Out-Null
         $appDir = Join-Path $root "app\$version"
-        if (Test-Path -LiteralPath $appDir) { Move-Item -LiteralPath $appDir -Destination (Join-Path $tmp 'app-old') }
-        Move-Item -LiteralPath $appTmp -Destination $appDir
+        # Reinstalling the same version moves the working copy aside; it goes back if the new one
+        # cannot take its place, since the finally block deletes everything under $tmp.
+        $appOld = Join-Path $tmp 'app-old'
+        if (Test-Path -LiteralPath $appDir) { Move-Item -LiteralPath $appDir -Destination $appOld }
+        try { Move-Item -LiteralPath $appTmp -Destination $appDir }
+        catch {
+            if (Test-Path -LiteralPath $appOld) { Move-Item -LiteralPath $appOld -Destination $appDir -ErrorAction SilentlyContinue }
+            throw "wowget: could not move wowget $version into $(Join-Path $root 'app'); the installed version is unchanged. $($_.Exception.Message)"
+        }
 
         $bin = Join-Path $root 'bin'
         New-Item -ItemType Directory -Force -Path $bin | Out-Null
