@@ -5,8 +5,15 @@ Public endpoints resolve releases, search, serve the registry and accept addon
 suggestions. The public web catalogue uses the same search. An optional
 signed-in dashboard shows the last reported inventory for each device and
 queues changes for its next explicit sync. A separate private admin interface
-manages the registry and suggestion queue. The reasons are in PLAN.md,
+manages the registry and suggestion queue. The reasons are in [PLAN.md](PLAN.md),
 "Decisions (2026-11-20)".
+
+Built and deployed (phases 0 to 3a, see "Phases"): `/v1/version`,
+`/v1/registry`, `/v1/resolve` and `/v1/search`, the scheduled catalogue import
+and registry check, and the admin pages for the registry and the audit log with
+`/admin/api/version`. Not built: the suggestion queue, the Service page and the
+public web catalogue (3b), and accounts, the dashboard, device sync and
+discovery (phase 4). The sections that describe them say so.
 
 ## Goals
 
@@ -33,8 +40,8 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
   catalogue and dashboard at the root, the admin interface under `/admin`.
   One origin keeps dashboard cookies, the passkey relying party and device
   approval free of CORS. The `workers.dev` URL is turned off in production.
-- **D1** (SQLite) for the registry, suggestions, search index and release
-  cache. The optional dashboard also uses D1 for accounts, credentials,
+- **D1** (SQLite) for the registry, search index and release cache, and from
+  3b the suggestions. The optional dashboard (phase 4) also uses D1 for accounts, credentials,
   devices, last reports and pending operations. D1 has no interactive
   transactions: claim and acknowledge with conditional statements
   (`UPDATE … WHERE status = 'pending' … RETURNING`), and make multi-statement
@@ -43,16 +50,17 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
   - **Short windows** (bursts per IP hash): the Workers Rate Limiting
     binding. It supports 10- and 60-second periods and counts per
     Cloudflare location, so these limits are approximate.
-  - **Per day** (suggestions and discovery submissions per IP hash): a D1
-    table `daily_counts (ip_hash, day, kind, count)`. Daily housekeeping
+  - **Per day** (suggestions and discovery submissions per IP hash, from 3b):
+    a D1 table `daily_counts (ip_hash, day, kind, count)`. Daily housekeeping
     deletes rows older than two days.
-  - Device authorization, passkey challenges and recovery have separate
+  - Device authorization, passkey challenges and recovery (phase 4) have separate
     request limits and short-lived challenges where applicable. Authenticated
     sync is bounded per device as well as per IP.
 
 - **Admin key** sign-in for `/admin/*` (see "Admin interface").
-- **Workflows** run every background job: the catalogue import, registry
-  and suggestion checks, and housekeeping. Each job is a Workflow class
+- **Workflows** run every background job: the catalogue import and the
+  registry check today, and the suggestion checks and housekeeping from 3b.
+  Each job is a Workflow class
   exported by the Worker, with its cron schedule in `cloudflare.config.ts`.
   Workflows retry each step on its own, keep completed steps across
   retries and restarts, and cap concurrent instances, so the service needs
@@ -75,15 +83,17 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
   request. Not enabled yet: measure hit rates once the service has traffic.
 - **Workers Analytics Engine** for the request, rate-limit and job counters on
   the admin Service page. Data points carry the endpoint, outcome and
-  counts, never an IP or IP hash.
+  counts, never an IP or IP hash. Not set up yet; it comes with the Service
+  page (3b).
 - **Email Service** sends the maintainer's notifications (a failed import or
   check, new suggestions) to a verified destination address. Users never
-  receive email.
+  receive email. Not set up yet.
 - **Turnstile** guards the public web catalogue's suggestion form and the
-  dashboard signup. The CLI endpoints keep their rate limits instead.
+  dashboard signup. The CLI endpoints keep their rate limits instead. Not set
+  up yet; it comes with those pages (3b and phase 4).
 - **Durable Objects** when exact limits or ordering matter: global per-device
   ordering of sync operations in phase 4, and exact rate limits if the
-  per-location binding proves too loose.
+  per-location binding proves too loose. None so far.
 
 ## Stack
 
@@ -92,9 +102,8 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
   memory, so the scheduled checks of phase 3a run it in a Workflow.
 - Vite+ (`vp`) is the service toolchain, configured in `service/vite.config.ts`: `vp check`
   checks formatting (Oxfmt), lints (Oxlint, type-aware) and type checks, `vp test` runs
-  Vitest. The `vp run` tasks (`check`, `test`, `build`, `dev`, `deploy`) generate the
-  registry module first. CI runs `check`, `test` and `deploy:check`, a build followed by a
-  `cf deploy` dry run.
+  Vitest. CI runs the `vp run` tasks `check`, `test` and `deploy:check`, a build followed
+  by a `cf deploy` dry run.
 - The `cf` CLI (Cloudflare's CLI, a 1.0 release candidate) replaces Wrangler. The Worker,
   its bindings and the Workflow schedule are declared in `service/cloudflare.config.ts`,
   which the Cloudflare Vite plugin 2.0 and the Vitest integration also read. `cf dev`,
@@ -246,7 +255,7 @@ Response, one result per item in order:
 - The resolution rules are those of SPEC-MVP.md ("GitHub") and the
   WoWInterface source today: `release.json` and its flavor metadata, asset
   name hints, pre-release handling, pins, WoWInterface file details and MD5.
-  The code moves from `src/core/sources/` to `service/src/sources/`.
+  The code is in `service/src/sources/`.
 - `sha256` from the GitHub asset `digest` field when present (it reads
   `sha256:<hex>`; the service returns the hex only); `md5` from
   WoWInterface. `folders` from the registry entry when the source is in the
@@ -282,6 +291,8 @@ Response, one result per item in order:
 
 ### `POST /v1/suggestions`
 
+Phase 3b; not built yet.
+
 ```json
 { "items": [ { "source": "github:owner/repo", "name": "Foo" } ], "note": "optional, ≤ 500 chars" }
 ```
@@ -297,6 +308,8 @@ Response `202 { "accepted": [ { "source", "status": "queued" | "listed" | "dupli
   60 seconds through the binding.
 
 ### `POST /v1/discovery`
+
+Phase 4; not built yet.
 
 An account-free intake for automatic catalogue contributions. The CLI calls
 it only after an enrolled device's explicit sync, when its separate
@@ -317,6 +330,9 @@ contributor identities, install counts or discovery-activity labels.
 account and continues to use the existing suggestion queue.
 
 ## Public web catalogue and optional dashboard
+
+The public web catalogue is phase 3b, the dashboard phase 4; neither is built
+yet.
 
 Render a lightweight public browse and search page using the same ranking,
 flavor filters and registry as `/v1/search`. An account is needed only for
@@ -412,11 +428,12 @@ addressable. A shared cross-device profile is outside the first version.
 
 ## Registry and suggestions
 
-From phase 3a the registry lives in D1. `registry/addons.toml` is removed from
-the repository then, after one import. Until then the file stays the source
-of truth (see "Phases"). Registry changes are recorded only in the private
-audit table; a public change history is left for phase 3b, with the public
-web catalogue.
+The registry lives in D1. Migration `0003_registry_import.sql` imported it once
+from the former `registry/addons.toml`, which is gone from the repository; it
+is edited only in the admin pages. Registry changes are recorded only in the
+private audit table; a public change history is left for phase 3b, with the
+public web catalogue. The `suggestions` table and everything about accepting
+suggestions below are phase 3b.
 
 Tables (sketch):
 
@@ -618,6 +635,8 @@ CREATE TABLE audit (
    GitHub `/v1/resolve` behind `WOWGET_API_URL`, and measure CPU and upstream
    requests on cold batches, including older flavor-compatible builds
    and pinned releases.
+Phases 0 to 3a are done and deployed; 3b is next.
+
 1. Public `/v1/resolve`, `/v1/version` and the release cache. `/v1/registry`
    served a JSON registry built from `registry/addons.toml` at deploy time,
    so the GitHub registry check, daily update and suggestion workflows kept

@@ -1,10 +1,17 @@
 # PowerShell client
 
-Replaces the Bun and TypeScript client. Where this file disagrees with
-SPEC-MVP.md, SPEC-TARGETS-WINDOWS.md, SPEC-SEARCH.md, SPEC-REGISTRY-SUGGEST.md
-or SPEC-TUI.md, this file wins. The rewrite retires the terminal UI.
-The server side is in [SPEC-SERVICE.md](SPEC-SERVICE.md). The reasons are in PLAN.md, "Decisions
-(2026-11-20)".
+Replaced the Bun and TypeScript client in 1.0.0. It builds on the older specs
+[SPEC-MVP.md](SPEC-MVP.md) (flavors, zips, installs and sources),
+[SPEC-TARGETS-WINDOWS.md](SPEC-TARGETS-WINDOWS.md) (targets) and
+[SPEC-SEARCH.md](SPEC-SEARCH.md) (search and the registry) and
+[SPEC-REGISTRY-SUGGEST.md](SPEC-REGISTRY-SUGGEST.md) (`wowget suggest`); where
+they disagree, this file wins. "As today" below means as the Bun client did.
+The server side is in [SPEC-SERVICE.md](SPEC-SERVICE.md). The reasons are in
+[PLAN.md](PLAN.md), "Decisions (2026-11-20)".
+
+Phases 0 to 3 are built and released (see "Phases"). Optional device sync
+(`login`, `sync`, `logout`, catalogue contributions) is phase 4 and not built;
+the sections that describe it say so.
 
 ## Why
 
@@ -38,14 +45,14 @@ relocatable tarball.
    instead of SQLite.
 6. The default workflow needs no account and uploads no inventory or install
    state. Public search and resolution receive the inputs needed for each
-   request. The optional web dashboard manages an enrolled device on its next
-   explicit `wowget sync`.
+   request. The optional web dashboard (phase 4) manages an enrolled device on
+   its next explicit `wowget sync`.
 
 ## Runtime and distribution
 
 ### Runtime
 
-- PowerShell **7.6 LTS** (7.6.10 today), Microsoft's official archives:
+- PowerShell **7.6 LTS** (7.6.10 in `client/runtime.json`), Microsoft's official archives:
   `PowerShell-<v>-win-x64.zip`, `powershell-<v>-osx-arm64.tar.gz`,
   `-osx-x64.tar.gz`, `-linux-x64.tar.gz`, `-linux-arm64.tar.gz`. The client
   moves to the next LTS line once it is out and tested.
@@ -181,12 +188,10 @@ the usual library directories and the variable is not set already.
 - The launchers never change after install. Both versions come from
   `current`, which self-update replaces in one atomic write, so the app and the
   runtime always switch together.
-- Known costs of a `.cmd` launcher, to be measured in phase 0: Ctrl+C during a
-  command makes cmd ask "Terminate batch job (Y/N)?", and cmd's own parsing
-  of the arguments applies (`^`, and `%` in unquoted arguments). Quoting
-  `url:` sources avoids the second. If phase 0 finds the prompt unacceptable,
-  document it or revisit the launcher in phase 0 within the signed-runtime
-  requirement.
+- Known costs of a `.cmd` launcher: Ctrl+C during a command makes cmd ask
+  "Terminate batch job (Y/N)?" (not yet tested, see "Phase 0 results"), and
+  cmd's own parsing of the arguments applies (`^`, `&`, and `%` around a
+  defined variable). The README documents quoting `url:` sources.
 - `-ExecutionPolicy Bypass` because the Windows default policy blocks
   unsigned `.ps1` files. It applies to this process only.
 - The launcher does not change the working directory. The module finds its
@@ -336,8 +341,6 @@ client/
     Ops.ps1                      one function per command, returns objects
     Search.ps1                   search over /v1/search, and suggest
     Reconcile.ps1, Doctor.ps1    as today, over markers
-    Sync.ps1                     explicit device sync and operation receipts
-    DeviceAuth.ps1               browser approval and local device credential
     SelfUpdate.ps1
     Cli.ps1                      argument parsing, formatting, --json, exit codes
   wowget.ps1                     entry point: imports the module, calls Cli
@@ -351,12 +354,12 @@ client/
   release-public-key.txt         the release public key
 ```
 
-`Errors.ps1` and `Fs.ps1` are not in the first plan: the error class must load
-before every file that throws it, and the write and lock helpers are shared by
-the manifest, the markers and the url: source records. `Search.ps1` keeps the
-two service-backed commands out of `Ops.ps1`, which holds the commands of
-phase 1. `/v1/version` is read by
-`SelfUpdate.ps1`, its only user.
+`Errors.ps1` loads before every file that throws its error class. `Fs.ps1`
+holds the write and lock helpers that the manifest, the markers and the url:
+source records share. `Search.ps1` keeps `search` and `suggest` out of
+`Ops.ps1`. `/v1/version` is read by `SelfUpdate.ps1`, its only user. Phase 4
+adds `Sync.ps1` (explicit device sync and operation receipts) and
+`DeviceAuth.ps1` (browser approval and the local device credential).
 
 Rules carried over from the Bun client:
 
@@ -395,16 +398,17 @@ Rules carried over from the Bun client:
 | Thing | Windows | macOS | Linux | Override |
 |---|---|---|---|---|
 | Manifest | `%APPDATA%\wowget\wowget.json` | `~/.config/wowget/wowget.json` | `$XDG_CONFIG_HOME/wowget/wowget.json` | `--manifest`, `WOWGET_MANIFEST` |
-| Machine state (device sync metadata, target ID map, contribution setting, operation receipts, lock file, journal) | `%LOCALAPPDATA%\wowget\state\` | `~/Library/Application Support/wowget/` | `$XDG_STATE_HOME/wowget/` | `WOWGET_STATE_DIR` |
+| Machine state (lock file, journal, contribution opt-out; from phase 4 also device sync metadata, the target ID map and operation receipts) | `%LOCALAPPDATA%\wowget\state\` | `~/Library/Application Support/wowget/` | `$XDG_STATE_HOME/wowget/` | `WOWGET_STATE_DIR` |
 | Cache | `%LOCALAPPDATA%\wowget\cache\` | `~/Library/Caches/wowget/` | `$XDG_CACHE_HOME/wowget/` | `WOWGET_CACHE_DIR` |
 | Game directory | as SPEC-TARGETS-WINDOWS.md | | | `WOWGET_GAME_DIR`, `--game-dir` |
 | Service | `https://wowget.axelekwall.se` (the release's, see "Release artifact") | | | `WOWGET_API_URL` |
 
-The machine state directory holds `sync.json` (enrollment, the map from
-manifest target names to opaque device-local target IDs, the last report
-revision) and `contributions.json` (the catalogue contribution setting,
-including an opt-out saved by the installer before enrollment). Neither holds
-the device credential; see "Data sent by sync".
+The machine state directory holds `wowget.lock`, `journal.json` while a
+command that moves folders runs (see "Journal") and, when the installer saved
+an opt-out, `contributions.json` (the catalogue contribution setting). Phase 4
+adds `sync.json` (enrollment, the map from manifest target names to opaque
+device-local target IDs, the last report revision). None of them holds the device
+credential; see "Data sent by sync".
 
 `GITHUB_TOKEN` and `WOWGET_REGISTRY_URL` are no longer read: the service
 talks to GitHub with its own token, and `WOWGET_API_URL` replaces the
@@ -420,8 +424,8 @@ The complete local state of a machine:
 2. **Marker files** in the installed addon folders: what is installed.
 3. **The cache**: downloaded zips, kept for `rollback`, and `url:` source
    validators. Rebuildable.
-4. **Device credential and sync metadata**, only when device sync is enabled.
-   Credentials stay outside the manifest and dotfiles.
+4. **Device credential and sync metadata** (phase 4), only when device sync is
+   enabled. Credentials stay outside the manifest and dotfiles.
 
 There is no database. `state.db` from the Bun client is not read.
 
@@ -687,9 +691,9 @@ client's, except:
 | `reconcile [--adopt]` | Unmanaged folders (no marker) are grouped and matched as today: registry `folders`, then TOC IDs (`X-GitHub`, `X-GitHub-Repo`, `X-Repository`, `X-Website`, `X-WoWI-ID`, and the `X-Curse-*` fields that only mark an addon as CurseForge). Matching runs on the device using the registry snapshot and local TOC IDs. Unmanaged folder names stay local, so the old WoWInterface catalogue-based guess is dropped. `--adopt` writes markers. A group with no source whose TOCs carry `X-Curse-*` fields gets `curseforge: true` and shows "CurseForge only". `--adopt` installs the latest release over the folders, as today, so the markers name a real release; it needs the service. The manifest edit is checked before anything is installed, and the hand-installed folders are kept until the manifest is saved: when saving fails, the install is undone and they are put back. |
 | `doctor [--clean]` | Adds marker checks: unparseable markers, an install whose folders disagree, orphaned markers. Keeps the `portable_target` hints. `--clean` prunes the cache. The issue kinds are `invalid_marker`, `marker_mismatch` (folders of one addon whose markers name different releases, sources or folder lists) and `orphan_marker` (with `folders`). `missing_cached_zip` is not reported for `releaseId: "unknown"`, which names no zip. `stale_cache` covers release directories that no marker on a target on this machine names as current or previous. `leftover_temp_dir` is a `.wowget-tmp-*` or `.wowget-old-*` directory an interrupted run left in a target; `--clean` deletes it. `recovery_copy` is a `.wowget-old-*` directory with a recovery note (see "Installer"), with `path`, `addon` and `folders` (what it holds besides the note); the message says to move what to keep back into the AddOns folder and delete the directory by hand. `--clean` keeps it while it holds anything besides the note, and deletes it as a leftover once it does not. `interrupted_operation` reports a journal left behind (see "Journal"), with its pending directories as `folders`; `--clean` keeps those directories (matched by name) and does not report them as `leftover_temp_dir`, keeps every `.wowget-old-*` directory while the journal cannot be read, and removes the journal only once it is readable and nothing is pending. |
 | `self-update [--check] [--force]` | See "Self-update". |
-| `login` | Approve this device in the browser and enable optional sync. |
-| `sync` | Fetch and apply queued changes for this device and report results. |
-| `logout` | Revoke this device credential and clear local sync state. |
+| `login` | Phase 4, not built: approve this device in the browser and enable optional sync. |
+| `sync` | Phase 4, not built: fetch and apply queued changes for this device and report results. |
+| `logout` | Phase 4, not built: revoke this device credential and clear local sync state. |
 
 Running `wowget` without arguments prints command help. `--json` keeps the
 result shapes. Fields that came from state rows come from markers now;
@@ -721,6 +725,8 @@ directory, its `not_found` error says that the file is not read and names
 user removes it; `doctor --clean` prunes its cache.
 
 ## Optional device sync
+
+Phase 4; none of this section is built yet.
 
 The normal CLI workflow uses the manifest, markers and public API. Account
 credentials are used only for the authenticated device endpoints. Public
@@ -849,13 +855,15 @@ Keep tokens out of URLs, logs, and command output.
   layer. Live tests require `WOWGET_LIVE_TESTS=1`.
 - Installer smoke checks run the real launchers in temp roots and verify
   `wowget --version` and help output.
-- Sync tests cover local edits since the last report, retries after an
+- Sync tests (phase 4) cover local edits since the last report, retries after an
   interrupted acknowledgement, device revocation, partial failure,
   redaction of private fields, contribution opt-out at install and enrollment,
   normal CLI use without credentials, and sync summary output in interactive,
   redirected and JSON modes.
 
 ## Phases
+
+Phases 0 to 3 are done: 1.0.0 is the account-free release. Phase 4 is next.
 
 0. **Prototype**, before any port. On Windows 11 with Smart App Control
    enabled and on macOS, check the pinned runtime and its signatures, the
@@ -952,9 +960,3 @@ the measurements the open service decisions need.
 - Keeping the Bun client beside the PowerShell client after the switch.
 - Background sync, shared manifest tokens, or remote execution outside a
   user's explicit `wowget sync`.
-
-## Open questions
-
-- Whether to ship a final Bun release that directs users to the new
-  installer. On affected Windows machines, Smart App Control may block a
-  Bun self-update before it can show that message.
