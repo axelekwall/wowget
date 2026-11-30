@@ -1,4 +1,5 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import * as v from "valibot";
 import { adminApp } from "./admin/routes.tsx";
@@ -65,13 +66,13 @@ export function createApp(options: AppOptions = {}) {
   app.post(
     "/v1/resolve",
     limited((env) => env.RESOLVE_LIMITER),
+    // Counts bytes as the body streams in, so a chunked body without Content-Length is capped too.
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: (c) => apiError(c, 413, "too_large", `The request body is larger than ${MAX_BODY_BYTES} bytes.`),
+    }),
     async (c) => {
-      const length = Number(c.req.header("content-length") ?? 0);
-      if (length > MAX_BODY_BYTES)
-        return apiError(c, 413, "too_large", `The request body is larger than ${MAX_BODY_BYTES} bytes.`);
       const text = await c.req.text();
-      if (text.length > MAX_BODY_BYTES)
-        return apiError(c, 413, "too_large", `The request body is larger than ${MAX_BODY_BYTES} bytes.`);
       let body: unknown;
       try {
         body = JSON.parse(text);

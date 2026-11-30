@@ -145,6 +145,27 @@ describe("POST /v1/resolve", () => {
     expect(((await many.json()) as { error: { code: string } }).error.code).toBe("too_large");
   });
 
+  test("caps the body in bytes, with or without Content-Length", async () => {
+    const app = createApp({ fetch: fakeFetch({}).fetch });
+    // Under 64 KiB in UTF-16 code units, over it in UTF-8 bytes.
+    const multibyte = await post(app, JSON.stringify({ items: [], pad: "é".repeat(40 * 1024) }));
+    expect(multibyte.status).toBe(413);
+    expect(((await multibyte.json()) as { error: { code: string } }).error.code).toBe("too_large");
+    const chunk = new TextEncoder().encode("x".repeat(16 * 1024));
+    const chunked = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 8; i++) controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    const res = await app.request(
+      "/v1/resolve",
+      { method: "POST", body: chunked, headers: { "content-type": "application/json" }, duplex: "half" } as RequestInit,
+      env,
+    );
+    expect(res.status).toBe(413);
+  });
+
   test("answers 429 with Retry-After when the rate limit is reached", async () => {
     const keys: string[] = [];
     const limiter = { limit: async ({ key }: { key: string }) => (keys.push(key), { success: false }) };

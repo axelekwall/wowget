@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { Child } from "hono/jsx";
 import { csrf } from "hono/csrf";
 import * as v from "valibot";
@@ -11,6 +12,8 @@ import { latestChecks } from "../registry-check/record.ts";
 import { bearer, endSession, sameSecret, startSession, validSession } from "./auth.ts";
 import { AuditList, EntryForm, EntryPage, Layout, LoginPage, RegistryList } from "./pages.tsx";
 import { applyChange, audit, listAudit, listEntries, type Change, type EntryInput } from "./store.ts";
+
+const MAX_ADMIN_BODY_BYTES = 64 * 1024;
 
 type AdminEnv = { Bindings: Env; Variables: { actor: "admin" | "release" } };
 
@@ -80,6 +83,11 @@ export function adminApp(options: { now: () => number }) {
     await next();
   });
   app.use("*", csrf());
+  // The sign-in form is open to anyone; no admin request needs more than this.
+  app.use(
+    "*",
+    bodyLimit({ maxSize: MAX_ADMIN_BODY_BYTES, onError: (c) => c.text("The request body is too large.", 413) }),
+  );
 
   app.get("/login", (c) => c.html(<LoginPage problem={undefined} />));
 
