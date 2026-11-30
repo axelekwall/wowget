@@ -136,12 +136,45 @@ describe("zip limits", () => {
     );
   });
 
-  test("inflate only .toc files, and no more than each declares", () => {
+  test("inflate only .toc files, and stop an entry that unpacks past its declared size", () => {
     const [folder] = extractAddons(big);
     expect(folder!.files.get("big.lua")).toBeUndefined();
     expect(new TextDecoder().decode(folder!.files.get("Foo.toc"))).toBe("## Interface: 11507\n");
-    const [understated] = extractAddons(setDeclaredSize(big, "Foo/Foo.toc", 5));
-    expect(understated!.files.get("Foo.toc")!.length).toBeLessThanOrEqual(5);
+    expect(() => extractAddons(setDeclaredSize(big, "Foo/Foo.toc", 5))).toThrow(
+      expect.objectContaining({
+        code: "zip",
+        message: expect.stringContaining("Foo/Foo.toc unpacks to more than the 5 bytes"),
+      }),
+    );
+  });
+
+  test("read the entry count and offset from a zip64 end record", () => {
+    const plain = zipSync({ "Foo/Foo.toc": text("## Interface: 11507\n") });
+    const eocd = plain.length - 22;
+    const view = new DataView(plain.buffer);
+    const record = new DataView(new ArrayBuffer(56));
+    record.setUint32(0, 0x06064b50, true);
+    record.setBigUint64(32, BigInt(view.getUint16(eocd + 10, true)), true);
+    record.setBigUint64(48, BigInt(view.getUint32(eocd + 16, true)), true);
+    const locator = new DataView(new ArrayBuffer(20));
+    locator.setUint32(0, 0x07064b50, true);
+    locator.setBigUint64(8, BigInt(eocd), true);
+    const end = plain.slice(eocd);
+    const endView = new DataView(end.buffer);
+    endView.setUint16(10, 0xffff, true);
+    endView.setUint32(16, 0xffffffff, true);
+    const zip64 = new Uint8Array([
+      ...plain.subarray(0, eocd),
+      ...new Uint8Array(record.buffer),
+      ...new Uint8Array(locator.buffer),
+      ...end,
+    ]);
+    expect(extractAddons(zip64).map((f) => f.name)).toEqual(["Foo"]);
+  });
+
+  test("read stored entries", () => {
+    const stored = zipSync({ "Foo/Foo.toc": [text("## Interface: 11507\n"), { level: 0 }] });
+    expect(new TextDecoder().decode(extractAddons(stored)[0]!.files.get("Foo.toc"))).toBe("## Interface: 11507\n");
   });
 });
 
@@ -242,6 +275,21 @@ describe("downloadZip", () => {
     await expect(downloadZip(resolved, hanging, { ...DOWNLOAD_LIMITS, timeoutMs: 20 })).rejects.toMatchObject({
       code: "network",
       message: expect.stringContaining("Download of https://dl/42 failed"),
+    });
+  });
+
+  test("rejects a zip with an unreadable entry that is not a TOC", async () => {
+    const corrupt = zipSync({ "Foo/Foo.toc": text("## Interface: 11507\n"), "Foo/core.lua": new Uint8Array(5000) });
+    // The first occurrence of the name is in the local header; fflate writes no extra field there.
+    const name = text("Foo/core.lua");
+    const at = corrupt.findIndex((_, i) => name.every((b, j) => corrupt[i + j] === b));
+    // Block type 3 is invalid in deflate.
+    corrupt.fill(0xff, at + name.length, at + name.length + 4);
+    expect(extractAddons(corrupt).map((f) => f.name)).toEqual(["Foo"]);
+    const { fetch } = fakeFetch({ "https://dl/42": () => new Response(corrupt) });
+    await expect(downloadZip(resolved, fetch)).rejects.toMatchObject({
+      code: "zip",
+      message: expect.stringContaining("Foo/core.lua"),
     });
   });
 

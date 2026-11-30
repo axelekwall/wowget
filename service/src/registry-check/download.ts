@@ -120,8 +120,8 @@ async function download(url: string, fetchFn: FetchFn, limits: DownloadLimits): 
 }
 
 /**
- * Downloads the release zip and checks it: it must be a zip whose entry list and .toc files can be
- * read within `limits` ("zip" error, or "network" when the source served a web page instead) and
+ * Downloads the release zip and checks it: it must be a zip whose entries can all be read within
+ * `limits` ("zip" error, or "network" when the source served a web page instead) and
  * match the SHA-256 and MD5 the source lists ("network" error). A download over the size cap or
  * past the deadline is a "network" error.
  */
@@ -133,7 +133,7 @@ export async function downloadZip(
   const bytes = await download(resolved.downloadUrl, fetchFn, limits);
   // Checked before the checksums, so a web page served in place of the zip is not reported as corruption.
   try {
-    readZip(bytes, limits);
+    readZip(bytes, limits, true);
   } catch (err) {
     throw webPageError(resolved, bytes) ?? err;
   }

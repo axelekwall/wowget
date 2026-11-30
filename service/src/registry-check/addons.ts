@@ -1,4 +1,4 @@
-import { unzipSync } from "fflate";
+import { Inflate } from "fflate";
 import { WowgetError } from "../errors.ts";
 import {
   FAMILY_SUFFIXES,
@@ -56,49 +56,141 @@ export const formatBytes = (n: number) =>
       ? `${n / 1024} KiB`
       : `${n} bytes`;
 
+const zipError = (message: string) => new WowgetError("zip", message);
+const unreadable = (why: string) => zipError(`Could not read zip: ${why}.`);
+
+const u16 = (b: Uint8Array, o: number) => b[o]! | (b[o + 1]! << 8);
+const u32 = (b: Uint8Array, o: number) => (b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16) | (b[o + 3]! << 24)) >>> 0;
+const u64 = (b: Uint8Array, o: number) => u32(b, o) + u32(b, o + 4) * 2 ** 32;
+
+interface ZipEntry {
+  name: string;
+  compression: number;
+  size: number;
+  originalSize: number;
+  /** Where the entry's compressed data starts. */
+  start: number;
+}
+
 /**
- * Reads the entry names of `bytes` and the contents of its .toc files, the only files the check
- * reads; other names map to undefined. Throws a "zip" error when the archive cannot be read or
- * declares more entries or unpacked bytes than `limits`. fflate inflates an entry into a buffer of
- * its declared size, so no entry unpacks to more than it declares.
+ * The entries of the zip's central directory, in order. Read here rather than by fflate's
+ * unzipSync, which inflates each entry in one call that runs to the end of its deflate stream
+ * however much it declares.
  */
-export function readZip(bytes: Uint8Array, limits: ZipLimits = ZIP_LIMITS): Map<string, Uint8Array | undefined> {
-  const names: string[] = [];
-  let unpacked = 0;
-  let tocBytes = 0;
-  let inflated: Record<string, Uint8Array>;
+function* zipEntries(bytes: Uint8Array): Generator<ZipEntry> {
+  let end = bytes.length - 22;
+  while (end >= 0 && u32(bytes, end) !== 0x06054b50) {
+    if (bytes.length - end > 65557) break;
+    end--;
+  }
+  if (end < 0 || u32(bytes, end) !== 0x06054b50) throw unreadable("no end of central directory");
+  let count = u16(bytes, end + 10);
+  let offset = u32(bytes, end + 16);
+  if (end >= 20 && u32(bytes, end - 20) === 0x07064b50) {
+    const zip64 = u64(bytes, end - 12);
+    if (zip64 + 56 <= bytes.length && u32(bytes, zip64) === 0x06064b50) {
+      count = u64(bytes, zip64 + 32);
+      offset = u64(bytes, zip64 + 48);
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    if (offset + 46 > bytes.length || u32(bytes, offset) !== 0x02014b50) throw unreadable("bad central directory");
+    const flags = u16(bytes, offset + 8);
+    const nameLength = u16(bytes, offset + 28);
+    const extraLength = u16(bytes, offset + 30);
+    const nameBytes = bytes.subarray(offset + 46, offset + 46 + nameLength);
+    const name = flags & 0x800 ? new TextDecoder().decode(nameBytes) : String.fromCharCode(...nameBytes);
+    let size = u32(bytes, offset + 20);
+    let originalSize = u32(bytes, offset + 24);
+    let local = u32(bytes, offset + 42);
+    // Sizes and offsets that do not fit in 32 bits are in the zip64 extra field, in this order.
+    const extra = bytes.subarray(offset + 46 + nameLength, offset + 46 + nameLength + extraLength);
+    for (let e = 0; e + 4 <= extra.length; e += 4 + u16(extra, e + 2)) {
+      if (u16(extra, e) !== 1) continue;
+      let field = e + 4;
+      const next = () => {
+        const value = u64(extra, field);
+        field += 8;
+        return value;
+      };
+      if (originalSize === 0xffffffff) originalSize = next();
+      if (size === 0xffffffff) size = next();
+      if (local === 0xffffffff) local = next();
+      break;
+    }
+    if (local + 30 > bytes.length || u32(bytes, local) !== 0x04034b50) throw unreadable(`bad local header for ${name}`);
+    const start = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
+    if (start + size > bytes.length) throw unreadable(`${name} runs past the end of the archive`);
+    yield { name, compression: u16(bytes, offset + 10), size, originalSize, start };
+    offset += 46 + nameLength + extraLength + u16(bytes, offset + 32);
+  }
+}
+
+/**
+ * Inflates `entry`, stopping as soon as it unpacks to more than it declares. The data is fed in
+ * small pieces, so one piece cannot inflate to more than about a megabyte. Returns the data when
+ * `keep`, else only checks that it can be read.
+ */
+function inflateEntry(bytes: Uint8Array, entry: ZipEntry, keep: boolean): Uint8Array | undefined {
+  const data = bytes.subarray(entry.start, entry.start + entry.size);
+  if (entry.compression === 0) return keep ? data.slice(0, entry.originalSize) : undefined;
+  if (entry.compression !== 8) throw unreadable(`${entry.name} uses unsupported compression ${entry.compression}`);
+  const out = keep ? new Uint8Array(entry.originalSize) : undefined;
+  let length = 0;
+  const inflater = new Inflate((chunk) => {
+    if (length + chunk.length > entry.originalSize) {
+      throw zipError(`Refusing zip: ${entry.name} unpacks to more than the ${entry.originalSize} bytes it declares.`);
+    }
+    out?.set(chunk, length);
+    length += chunk.length;
+  });
   try {
-    inflated = unzipSync(bytes, {
-      filter: (file) => {
-        names.push(file.name);
-        unpacked += file.originalSize;
-        if (names.length > limits.maxEntries) {
-          throw new WowgetError("zip", `Refusing zip: it has more than the limit of ${limits.maxEntries} entries.`);
-        }
-        if (unpacked > limits.maxUnpackedBytes) {
-          throw new WowgetError(
-            "zip",
-            `Refusing zip: it unpacks to more than the limit of ${formatBytes(limits.maxUnpackedBytes)}.`,
-          );
-        }
-        if (!isToc(file.name)) return false;
-        tocBytes += file.originalSize;
-        if (tocBytes > limits.maxTocBytes) {
-          throw new WowgetError(
-            "zip",
-            `Refusing zip: its .toc files unpack to more than the limit of ${formatBytes(limits.maxTocBytes)}.`,
-          );
-        }
-        return true;
-      },
-    });
+    const piece = 1024;
+    for (let i = 0; i < data.length || i === 0; i += piece) {
+      inflater.push(data.subarray(i, i + piece), i + piece >= data.length);
+    }
   } catch (err) {
     if (err instanceof WowgetError) throw err;
-    throw new WowgetError("zip", `Could not read zip: ${err instanceof Error ? err.message : String(err)}`, {
-      cause: err,
-    });
+    throw unreadable(`${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
   }
-  return new Map(names.map((name) => [name, inflated[name]]));
+  return out?.subarray(0, length);
+}
+
+/**
+ * Reads the entry names of `bytes` and the contents of its .toc files, the only files the check
+ * reads; other names map to undefined. With `readAll`, the other entries are inflated too, to check
+ * that they can be read. Throws a "zip" error when the archive cannot be read, has more entries or
+ * declares more unpacked bytes than `limits`, or an entry unpacks to more than it declares.
+ */
+export function readZip(
+  bytes: Uint8Array,
+  limits: ZipLimits = ZIP_LIMITS,
+  readAll = false,
+): Map<string, Uint8Array | undefined> {
+  const files = new Map<string, Uint8Array | undefined>();
+  let count = 0;
+  let unpacked = 0;
+  let tocBytes = 0;
+  for (const entry of zipEntries(bytes)) {
+    if (++count > limits.maxEntries) {
+      throw zipError(`Refusing zip: it has more than the limit of ${limits.maxEntries} entries.`);
+    }
+    unpacked += entry.originalSize;
+    if (unpacked > limits.maxUnpackedBytes) {
+      throw zipError(`Refusing zip: it unpacks to more than the limit of ${formatBytes(limits.maxUnpackedBytes)}.`);
+    }
+    const toc = isToc(entry.name);
+    if (toc) {
+      tocBytes += entry.originalSize;
+      if (tocBytes > limits.maxTocBytes) {
+        throw zipError(
+          `Refusing zip: its .toc files unpack to more than the limit of ${formatBytes(limits.maxTocBytes)}.`,
+        );
+      }
+    }
+    files.set(entry.name, toc || readAll ? inflateEntry(bytes, entry, toc) : undefined);
+  }
+  return files;
 }
 
 /** The zip as a directory tree: file contents (.toc files only) and directories by "/"-joined path. */

@@ -75,6 +75,24 @@ InModuleScope Wowget {
             @([System.IO.Directory]::GetFileSystemEntries($dest)).Count | Should -Be 0
         }
 
+        It 'reads the declared entry count, including a zip64 one, without opening the archive' {
+            [void](New-WgZip $zip ([ordered]@{ 'A/A.toc' = ''; 'A/a.lua' = 'a'; 'A/b.lua' = 'b' }))
+            Get-WowgetZipDeclaredEntryCount $zip | Should -Be 3
+            $bytes = [System.IO.File]::ReadAllBytes($zip)
+            $eocd = $bytes.Length - 22
+            $record = [byte[]]::new(56)
+            [System.BitConverter]::GetBytes([uint32]0x06064b50).CopyTo($record, 0)
+            [System.BitConverter]::GetBytes([long]1000000).CopyTo($record, 32)
+            $locator = [byte[]]::new(20)
+            [System.BitConverter]::GetBytes([uint32]0x07064b50).CopyTo($locator, 0)
+            [System.BitConverter]::GetBytes([long]$eocd).CopyTo($locator, 8)
+            $end = $bytes[$eocd..($bytes.Length - 1)]
+            $end[10] = 0xFF; $end[11] = 0xFF
+            [System.IO.File]::WriteAllBytes($zip, [byte[]](@($bytes[0..($eocd - 1)]) + $record + $locator + $end))
+            Get-WowgetZipDeclaredEntryCount $zip | Should -Be 1000000
+            Get-WgErrorText { Expand-WowgetZip $zip $dest } | Should -Match '1000000 entries, more than the limit'
+        }
+
         It 'refuses a small zip that unpacks past the limit before writing anything' {
             [void](New-WgZip $zip ([ordered]@{ 'A/A.toc' = ''; 'A/big.lua' = ('x' * 5000) }))
             ([System.IO.FileInfo]::new($zip)).Length | Should -BeLessThan 1000

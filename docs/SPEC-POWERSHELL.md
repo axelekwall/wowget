@@ -543,7 +543,8 @@ The steps of SPEC-MVP.md, "Installer", with markers in place of state rows:
 2. Extract into `<AddOns>/.wowget-tmp-<random>/` with
    `System.IO.Compression.ZipFile`, rejecting absolute paths and `..`. A zip
    may hold at most 50,000 entries and unpack to at most 1 GiB: both are
-   checked on the sizes the archive declares before anything is written, and
+   checked on what the archive declares before anything is written (the
+   entry count from its end record, before the entries are loaded), and
    the unpacked size again on the bytes read while extracting. Either is a
    `zip` error; the file being written is deleted and the temporary
    directory removed. The readability check before the checksums reads every

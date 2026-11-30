@@ -163,11 +163,12 @@ function Invoke-WowgetHttp {
     $deadline = [System.Threading.CancellationTokenSource]::new([System.TimeSpan]::FromSeconds($deadlineSeconds))
     $stall = [System.Threading.CancellationTokenSource]::new([System.TimeSpan]::FromSeconds($script:HttpConnectSeconds))
     $linked = [System.Threading.CancellationTokenSource]::CreateLinkedTokenSource($deadline.Token, $stall.Token)
-    $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Method), $Uri)
+    $request = $null
     $response = $null
     $stream = $null
     $reading = $false
     try {
+        $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Method), $Uri)
         [void]$request.Headers.TryAddWithoutValidation('User-Agent', (Get-WowgetUserAgent))
         foreach ($k in $sendHeaders.Keys) { [void]$request.Headers.TryAddWithoutValidation($k, [string]$sendHeaders[$k]) }
         if ($null -ne $Body) {
@@ -201,7 +202,7 @@ function Invoke-WowgetHttp {
         $linked.Cancel()
         if ($stream) { $stream.Dispose() }
         if ($response) { $response.Dispose() }
-        $request.Dispose()
+        if ($request) { $request.Dispose() }
         $linked.Dispose()
         $stall.Dispose()
         $deadline.Dispose()
