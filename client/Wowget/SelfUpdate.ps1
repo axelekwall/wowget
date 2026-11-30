@@ -193,7 +193,13 @@ function Move-WowgetDirectoryInto {
         $aside = New-WowgetTempDirectory ([System.IO.Path]::GetDirectoryName($To)) '.old-'
         [System.IO.Directory]::Delete($aside)
         [System.IO.Directory]::Move($To, $aside)
-        [System.IO.Directory]::Move($From, $To)
+        try {
+            [System.IO.Directory]::Move($From, $To)
+        } catch {
+            # The directory that was in place goes back, so a failed replacement changes nothing.
+            if (-not [System.IO.Directory]::Exists($To)) { [System.IO.Directory]::Move($aside, $To) }
+            throw
+        }
         [void](Remove-WowgetBestEffort $aside)
         return
     }

@@ -86,6 +86,18 @@ InModuleScope Wowget {
         }
     }
 
+    Describe 'Move-WowgetDirectoryInto' {
+        It 'puts the directory in place back when the replacement cannot be moved in' {
+            $dir = [System.IO.Path]::Combine($script:WgBuild, 'swap-' + [System.IO.Path]::GetRandomFileName())
+            $to = [System.IO.Path]::Combine($dir, 'app')
+            [void][System.IO.Directory]::CreateDirectory($to)
+            [System.IO.File]::WriteAllText([System.IO.Path]::Combine($to, 'kept.txt'), 'old')
+            { Move-WowgetDirectoryInto -From ([System.IO.Path]::Combine($dir, 'missing')) -To $to } | Should -Throw
+            [System.IO.File]::ReadAllText([System.IO.Path]::Combine($to, 'kept.txt')) | Should -Be 'old'
+            @([System.IO.Directory]::GetDirectories($dir)).Count | Should -Be 1
+        }
+    }
+
     Describe 'self-update' {
         BeforeEach {
             $dirs = New-WgTestDirs
