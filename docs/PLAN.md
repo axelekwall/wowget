@@ -276,8 +276,9 @@ flow of SPEC-SEARCH.md and SPEC-REGISTRY-SUGGEST.md. Details in
   replaces `wowget.toml`; comments in the manifest are no longer possible. A
   `.wowget.json` marker in every installed addon folder replaces `state.db`,
   so the manifest, the markers and a rebuildable cache are the whole local
-  state. The TOML manifest is converted once; `state.db` is not migrated
-  (rollback history is lost).
+  state. Nothing is migrated (decided 2026-11-30): the client reads neither
+  `wowget.toml` nor `state.db`, and `wowget init` followed by
+  `wowget reconcile --adopt` picks up the addons already installed.
 - **A wowget service.** Release resolution, search, the registry and
   registry suggestions move to a Cloudflare Worker in this repository. The
   client depends on it for resolution and search, with no fallback that talks
@@ -306,13 +307,16 @@ flow of SPEC-SEARCH.md and SPEC-REGISTRY-SUGGEST.md. Details in
   sync by default and show how to opt out. Validate candidates and publish
   verified public metadata in batches, without linking it to contributors.
   Deliberate `wowget suggest` submissions remain available without accounts.
-- **Service operations on Cloudflare.** Cron Triggers and D1 run catalogue
-  imports, registry and suggestion verification, and housekeeping. GitHub
-  Actions handles development, deployment and releases. Benchmark the
-  full catalogue and representative ZIP work in phase 0. Use Workers
-  Paid if the full jobs cannot run reliably within Free limits.
+- **Service operations on Cloudflare.** The service runs on Workers Paid.
+  Workflows run catalogue imports, registry and suggestion verification,
+  and housekeeping. GitHub Actions handles development, deployment and
+  releases. (Decided 2026-11-29: Paid lifts the 10 ms CPU limit that made
+  GitHub Actions the alternative for heavy jobs.)
 - **Release order.** Ship the account-free CLI with public search and
-  resolution before the dashboard and device sync.
+  resolution before the dashboard and device sync. Before 1.0 the registry
+  moves into D1 with a private admin interface and scheduled checks; the
+  suggestion queue and the public web catalogue follow 1.0 (decided
+  2026-11-30, SPEC-SERVICE.md "Phases").
 - **Signed releases.** The project signs each release zip with its own ECDSA
   key, and clients verify it before updating. This is not Authenticode and
   does not involve Windows; it stops the service, or a tampered download, from

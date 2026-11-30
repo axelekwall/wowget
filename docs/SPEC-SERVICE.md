@@ -19,14 +19,20 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 3. Automatic public addon discovery defaults on for enrolled devices,
    with a separate opt-out disclosed during installation and enrollment.
    Public catalogue entries show verified public addon metadata.
-4. One maintainer runs the service on Cloudflare, starting on the free
-   tier. Confirm the relevant quotas during the prototypes.
+4. One maintainer runs the service on Cloudflare, on Workers Paid. Aggregate
+   counters show usage against the plan's included quotas.
 5. Anyone can run their own copy from this repository (`WOWGET_API_URL`).
 
 ## Platform
 
 - Cloudflare Workers, TypeScript, in `service/` in this repository, deployed
-  with Wrangler.
+  with the `cf` CLI from `service/cloudflare.config.ts`.
+- **One origin**, `https://wowget.axelekwall.se`, the client's default
+  `WOWGET_API_URL`. The Worker answers it as a Workers Custom Domain on the
+  maintainer's zone, and routes by path: the API under `/v1`, the public web
+  catalogue and dashboard at the root, the admin interface under `/admin`.
+  One origin keeps dashboard cookies, the passkey relying party and device
+  approval free of CORS. The `workers.dev` URL is turned off in production.
 - **D1** (SQLite) for the registry, suggestions, search index and release
   cache. The optional dashboard also uses D1 for accounts, credentials,
   devices, last reports and pending operations. D1 has no interactive
@@ -38,37 +44,125 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
     binding. It supports 10- and 60-second periods and counts per
     Cloudflare location, so these limits are approximate.
   - **Per day** (suggestions and discovery submissions per IP hash): a D1
-    table `daily_counts (ip_hash, day, kind, count)`. The daily cron deletes
-    rows older than two days.
+    table `daily_counts (ip_hash, day, kind, count)`. Daily housekeeping
+    deletes rows older than two days.
   - Device authorization, passkey challenges and recovery have separate
     request limits and short-lived challenges where applicable. Authenticated
     sync is bounded per device as well as per IP.
 
-- **Cloudflare Access** in front of `/admin/*`.
-- **Cron Triggers and D1** schedule and track ongoing service work. Cron
-  queues catalogue imports, registry and suggestion checks, and bounded
-  housekeeping. Keep job status, attempts and retry times in D1. Scheduled
-  runs and the admin Recheck action use the same job handlers. Workers
-  claim and retry work in bounded batches. Add Cloudflare Queues or
-  Workflows if the job runner needs their delivery or retry features.
+- **Admin key** sign-in for `/admin/*` (see "Admin interface").
+- **Workflows** run every background job: the catalogue import, registry
+  and suggestion checks, and housekeeping. Each job is a Workflow class
+  exported by the Worker, with its cron schedule in `cloudflare.config.ts`.
+  Workflows retry each step on its own, keep completed steps across
+  retries and restarts, and cap concurrent instances, so the service needs
+  no job table of its own. The admin Recheck action and a new suggestion
+  create an instance whose ID names the entry, so the same check never runs
+  twice at once. Steps return small summaries (the limit is 1 MiB) and write
+  their data to D1.
+- **Workers Paid** (USD $5/month base): 30 seconds of CPU per invocation and
+  per Workflow step by default, up to 5 minutes; 10 million requests, 30
+  million CPU milliseconds and 500,000 Workflow steps a month included. The
+  WoWInterface file list is about 6 MB and 8,300 entries; a full import
+  takes a few seconds of wall time in local runs.
+  [Workers limits](https://developers.cloudflare.com/workers/platform/limits/),
+  [Workflows limits](https://developers.cloudflare.com/workflows/reference/limits/)
+  and [pricing](https://developers.cloudflare.com/workers/platform/pricing/).
+- **Workers Caching** (`cache.enabled`, driven by each response's
+  `Cache-Control`) for public GET responses that are the same for every
+  caller, such as `/v1/search` without `github=1`. A cached hit does not run
+  the Worker, so it skips the rate limits, and costs no D1 read or upstream
+  request. Not enabled yet: measure hit rates once the service has traffic.
+- **Workers Analytics Engine** for the request, rate-limit and job counters on
+  the admin Service page. Data points carry the endpoint, outcome and
+  counts, never an IP or IP hash.
+- **Email Service** sends the maintainer's notifications (a failed import or
+  check, new suggestions) to a verified destination address. Users never
+  receive email.
+- **Turnstile** guards the public web catalogue's suggestion form and the
+  dashboard signup. The CLI endpoints keep their rate limits instead.
+- **Durable Objects** when exact limits or ordering matter: global per-device
+  ordering of sync operations in phase 4, and exact rate limits if the
+  per-location binding proves too loose.
 
-Start on Workers Free. Cloudflare documents 10 ms of active CPU per HTTP or
-cron invocation on Free, excluding I/O waits. Phase 0 benchmarks a full
-WoWInterface catalogue import and representative ZIP checks, including
-larger releases, as well as cold resolve batches. Confirm D1 quotas, FTS5
-and upstream request budgets. If full imports and checks do not fit Free
-with headroom, use Workers Paid (currently USD $5/month before usage
-overages). Consider Cloudflare Containers only if the existing Bun checker
-is more practical to run there. Host ongoing jobs on Cloudflare in either
-case. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
-and [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/).
+## Stack
+
+- Node 26 and pnpm in `service/`, a pnpm project of its own. The registry check in
+  `src/registry-check/` reuses the service's sources and inspects zips and TOC files in
+  memory, so the scheduled checks of phase 3a run it in a Workflow.
+- Vite+ (`vp`) is the service toolchain, configured in `service/vite.config.ts`: `vp check`
+  checks formatting (Oxfmt), lints (Oxlint, type-aware) and type checks, `vp test` runs
+  Vitest. The `vp run` tasks (`check`, `test`, `build`, `dev`, `deploy`) generate the
+  registry module first. CI runs `check`, `test` and `deploy:check`, a build followed by a
+  `cf deploy` dry run.
+- The `cf` CLI (Cloudflare's CLI, a 1.0 release candidate) replaces Wrangler. The Worker,
+  its bindings and the Workflow schedule are declared in `service/cloudflare.config.ts`,
+  which the Cloudflare Vite plugin 2.0 and the Vitest integration also read. `cf dev`,
+  `cf build` and `cf deploy` run Vite through Vite+, with the Worker in workerd; the build
+  goes to `.cloudflare/output/`. D1 schema changes are migrations in `service/migrations/`,
+  applied by `vp run migrate:local` or `migrate:remote`, which pass the database id from the
+  config to `cf d1 migrations apply`.
+- Hono for routing, Valibot for request validation.
+- Tests are Vitest inside the Workers runtime through `@cloudflare/vitest-plugin` (the
+  renamed `@cloudflare/vitest-pool-workers`), against local D1 with the migrations applied.
+  The source code takes an injected `fetch`, so tests never reach the network.
+- `/v1/registry` and search read the registry from D1 (`registry_addons`,
+  `registry_meta`). Migration `0003_registry_import.sql` imported it once from the former
+  `registry/addons.toml`.
+- Catalogue search uses an FTS5 table with the trigram tokenizer over a normalised
+  name-and-folders column, so `LIKE '%word%'` uses the index for words of three or more
+  characters. Ranking runs in the Worker on the matching rows.
+- The catalogue import is the `CatalogueImport` Workflow (`src/catalogue/`), scheduled daily
+  at 05:30 UTC with a concurrency limit of one. `scripts/import-catalogue.ts` runs the same
+  import through `cf d1 raw` to load a local database for development.
+- `service-ci.yml` runs `vp run check`, `vp run test` and `vp run deploy:check` on every
+  change. On a push to `main` it then applies the D1 migrations (`vp run migrate:remote`) and
+  deploys the build it checked (`vp run deploy:prebuilt`, `cf deploy --prebuilt --mode
+  production`). Pushes queue in one concurrency group, so deployments run in order.
+- `cloudflare.config.ts` serves the Worker on the custom domain `wowget.axelekwall.se` only:
+  `workersDev` and `previewUrls` are off.
+
+### Deviations in phases 0 to 2
+
+- **`/v1/version`** reads its body from a one-row D1 table (`app_version`), which
+  `/admin/api/version` writes. Until a release has been published it answers `404 not_found`.
+- **Resolve results** also carry `defaultName` (the WoWInterface name `add` uses when none is
+  given) and `note` (why an older release was chosen), both `null` when absent. Item error
+  codes are `bad_request`, `source`, `flavor`, `upstream` and `internal`.
+- **Search rows** also carry `stars` and `url`, as the client's JSON output does. `downloads`
+  is WoWInterface's monthly count.
+- **Release cache**: one D1 row per (source, prerelease, pin) holds every upstream response
+  that key needed (release pages, `release.json` files, file details), each with its ETag or
+  Last-Modified and fetch time. Release lists are trimmed to the fields resolution reads
+  before they are stored. GitHub topic search uses the same table, keyed by the lower-cased
+  query.
+- **Search candidates** are bounded: exact, prefix and substring catalogue matches are read
+  separately, each capped at the 500 most downloaded. Ranking (tier, then popularity) gives
+  the same results unless more than 500 rows of one kind outrank a row. Every query word and
+  the flavor filter apply before the cap: each catalogue row stores the flavors its patch
+  numbers name as a bitmask column (`flavors`, computed at import), and a filter without
+  Forever adds `flavors & mask != 0`. Catalogue rows are unknown for Forever, so a filter that
+  includes it keeps every row. Queries are limited to 16 distinct words, and LIKE patterns over
+  D1's 50-byte limit use `substr` and `instr` instead. Words shorter than three characters
+  cannot use the trigram index, so such queries scan the index table.
+  `github=1` searches also pass a second limiter, 10 per IP hash per 60 seconds, so one address
+  cannot use up the token's 30 searches a minute.
+- **Pins** with `.` or `..` path segments are `bad_request`, since the pin becomes part of a
+  GitHub API path requested with the service token.
+- **Catalogue import** stages its rows over several `batch()` calls and applies them with a
+  single `UPDATE` of the import's status, whose trigger moves them into the catalogue. One
+  statement is atomic in SQLite, so the apply stays atomic however many batches staged it.
+  The import's ID is the Workflow instance ID; a retried stage step replaces its own earlier
+  attempt. While another import has been staging for less than an hour, a new one fails with
+  a retryable error; an older unfinished import is abandoned. A download with fewer than half
+  the live entries is refused without retrying.
 
 ## API
 
 All endpoints are under `/v1`, take and return JSON (`application/json`,
 UTF-8), and send `Cache-Control` where noted. Errors are
 `{ "error": { "code": "<code>", "message": "<text>" } }` with a 4xx or 5xx
-status. Codes: `bad_request`, `not_found`, `conflict`, `too_large`,
+status. Codes: `bad_request`, `forbidden` (admin only), `not_found`, `conflict`, `too_large`,
 `rate_limited` (with `Retry-After`), `upstream` (a source failed), `internal`.
 
 Every CLI request carries `User-Agent: wowget/<version> (<os>-<arch>)`.
@@ -113,15 +207,16 @@ and the admin page only.
 }
 ```
 
-- Same fields and meaning as `registry/addons.toml` in SPEC-SEARCH.md.
+- Same fields and meaning as the registry entries in SPEC-SEARCH.md.
   `version` increases on every change.
 - `ETag` from `version`; `If-None-Match` answers 304.
-- The release workflow saves this response as `registry.json` in the release
-  zip, the client's offline fallback.
+- The release workflow fetches this response and saves it as `registry.json`
+  in the release zip, the client's offline fallback.
 
 ### `POST /v1/resolve`
 
-Request, with a provisional cap of 20 items. Set the cap in phase 0 from
+Request, with a provisional cap of 20 items and 64 KiB, counted in bytes as the
+body is read, with or without `Content-Length`; more answers 413 `too_large`. Set the item cap in phase 0 from
 cold-cache measurements. The current resolver can page through releases
 and fetch multiple candidate metadata files for a flavor. Budget for that
 behavior and older pins before promising a batch size:
@@ -315,9 +410,11 @@ addressable. A shared cross-device profile is outside the first version.
 
 ## Registry and suggestions
 
-From phase 3 the registry lives in D1. `registry/addons.toml` is removed from
-the repository then, after one import. Until phase 3 the file stays the source
-of truth (see "Phases").
+From phase 3a the registry lives in D1. `registry/addons.toml` is removed from
+the repository then, after one import. Until then the file stays the source
+of truth (see "Phases"). Registry changes are recorded only in the private
+audit table; a public change history is left for phase 3b, with the public
+web catalogue.
 
 Tables (sketch):
 
@@ -334,16 +431,29 @@ CREATE TABLE suggestions (
   check_result TEXT, created_at TEXT NOT NULL, decided_at TEXT
 );
 CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- version, updated_at
+CREATE TABLE audit (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL,
+  action TEXT NOT NULL, entry TEXT, detail TEXT
+);
 ```
 
-- **Checks** (`flavors`, `folders`, `disabled`): cron schedules stale entries
-  and queued suggestions, and the admin can enqueue a single recheck. Resolve
-  upstream metadata first. Reuse verification for unchanged releases and
-  inspect changed ZIPs in bounded jobs. Share inspection results across
-  flavors when they use the same archive. A transient upstream or compute
-  failure leaves the last verified registry entry in place and retries the
-  job. New candidates wait for verification.
-- **WoWInterface catalogue**: a scheduled Worker downloads and projects the
+- **Checks** (`flavors`, `folders`, `disabled`): the `RegistryCheck` Workflow
+  runs daily and checks every entry, one step per entry, the way the
+  client's `add` would install it on each flavor (resolve, download, read
+  the TOCs; flavors that share an archive share the inspection). The admin
+  Re-check action starts an instance for one entry. A step that fails
+  (an upstream or rate-limit error, not a source that does not install)
+  retries, and after its retries the entry keeps its last verified values.
+  An entry that installs gets the flavors and folders found, and one the
+  check disabled is enabled again; an entry that installs on no flavor in two
+  checks in a row is disabled with the date and first reason (the first such
+  check is recorded as `failing` and changes nothing). An entry disabled by
+  hand stays disabled, and a check whose entry was edited while it ran is
+  recorded as `stale` without applying anything. A change bumps the registry version and writes
+  an audit row with the actor `registry-check`. Each entry's latest result
+  (time, outcome, what changed or why it failed) is kept in
+  `registry_checks` and shown on the admin pages.
+- **WoWInterface catalogue**: a scheduled Workflow downloads and projects the
   catalogue fields listed in SPEC-SEARCH.md. Compare against the live D1
   catalogue and stage only changed rows and removed IDs. Apply the staged
   changes in one D1 `batch()` after the entire import succeeds. Unchanged
@@ -359,25 +469,43 @@ CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- versi
 - `/admin`, server-rendered HTML from the Worker with plain forms and no
   client-side framework, so it needs no build step and no new front-end
   dependency.
-- Behind Cloudflare Access (an application on `/admin/*`, login with the
-  maintainer's email one-time code). The Worker also verifies the
-  `Cf-Access-Jwt-Assertion` header against the Access team's keys, so a
-  misconfigured route does not open the admin area.
+- Signed in with an admin key: the Worker secret `ADMIN_KEY`, a long random
+  string. `/admin/login` compares it in constant time and sets a session
+  cookie (`HttpOnly`, `Secure`, `SameSite=Strict`, path `/admin`, seven
+  days) signed with an HMAC of the key, so changing the key ends every
+  session. Sign-in attempts are limited to 5 a minute per IP hash. While
+  `ADMIN_KEY` is unset, the admin pages are refused.
+- `/admin/api/version` takes a separate release key, the Worker secret
+  `RELEASE_KEY`, as `Authorization: Bearer <key>`, so the CI secret cannot
+  edit the registry. While it is unset the API is refused. Form posts also
+  need a same-origin `Origin` header, admin request bodies are capped at
+  64 KiB, and admin responses are `Cache-Control: no-store`.
 - Pages:
-  - **Suggestions**: the queue with count, source, proposed name, note, check
-    result per flavor; accept (with an editable name and description), reject,
-    re-check.
-  - **Registry**: list, search, edit name, aliases, description, rank;
-    disable and enable; delete; re-check.
-  - **Service**: registry version, last check and catalogue import times,
-    request and rate-limit counters for the last 7 days. Show aggregate
-    operational counters only.
+  - **Suggestions** (3b): the queue with count, source, proposed name, note,
+    check result per flavor; accept (with an editable name and description),
+    reject, re-check.
+  - **Registry**: list, search, add, edit name, aliases, flavors, folders,
+    description, rank; disable and enable; delete; re-check, with each
+    entry's latest check result. Flavors and folders entered by hand are
+    replaced by what the next check finds. Every change is validated against the whole registry
+    (names and aliases share one namespace) and bumps the registry version
+    in the same `batch()` as the change and its audit row.
+  - **Audit**: the latest audit rows.
+  - **Service** (3b): registry version, last check and catalogue import times,
+    request and rate-limit counters for the last 7 days from Analytics
+    Engine, and failed Workflow instances. Show aggregate operational
+    counters only.
 - Every change writes an audit row: time, actor, action, entry. The actor is
-  the Access user's email, the Cloudflare job identity for scheduled work,
-  or the release service token's client ID for version publication.
-- `/admin/api/version` accepts release metadata from the publication
-  workflow. Scheduled jobs use Cloudflare bindings and record their
-  results directly in D1.
+  `admin` for the admin pages, the Cloudflare job identity for scheduled
+  work, or `release` for version publication.
+- `POST /admin/api/version` takes the `/v1/version` document as its body,
+  checks its shape and stores it as the one `app_version` row. A version older
+  than the stored one is refused with `409 conflict`; the same version again
+  replaces it. The release
+  workflow's publish job calls it after creating a stable release, with the
+  release key; prereleases are not announced. A failed announcement fails the
+  job, and a rerun skips the existing release and announces again. Scheduled jobs use Cloudflare bindings and
+  record their results directly in D1.
 
 ## Repository and deployment
 
@@ -385,8 +513,7 @@ CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- versi
   Worker and its server-rendered public catalogue, account dashboard and
   admin pages.
 - Path filters: the client release workflow runs on changes under `client/`;
-  a `service-deploy.yml` workflow deploys `service/` on pushes to `main` that
-  change it, with a Cloudflare API token from a GitHub secret. Commit types
+  `service-ci.yml` deploys `service/` on pushes to `main` that change it, with a Cloudflare API token from a GitHub secret. Commit types
   stay as AGENTS.md describes; a service-only change uses `feat(service)` or
   `fix(service)` and does not cut a client release (the release workflow
   checks the paths).
@@ -396,21 +523,44 @@ CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- versi
   remain upstream addon sources.
 - Secrets live in Cloudflare and GitHub only. Setting them up is the
   maintainer's job; the repository holds none.
+- One-time setup before the first deployment, by the maintainer:
+  1. `cf d1 create wowget` in `service/`, and the printed id in the `DB`
+     binding of `cloudflare.config.ts` (an id, not a secret).
+  2. A Cloudflare API token for the account with Workers Scripts edit, D1
+     edit, and Workers Routes edit on the zone of the custom domain (Workers
+     Custom Domains create its DNS record and certificate). It goes into the
+     GitHub secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The account id is also
+     `accountId` in `cloudflare.config.ts`, so local commands pick the account themselves.
+  3. The first deployment, from `service/` with `cf auth login` or that token:
+     `vp run migrate:remote`, then `vp run deploy`. Later pushes to `main`
+     deploy by themselves.
+  4. The Worker secrets, set once and kept across deployments:
+     `cf workers secrets update <NAME> --worker wowget --type secret_text
+     --text <value>` for `GITHUB_TOKEN` and `IP_HASH_SALT` (a long random
+     string). Without them the Worker runs with unauthenticated
+     GitHub requests and the public development salt.
+  5. The admin keys: two long random strings (`openssl rand -base64 32`),
+     set as the Worker secrets `ADMIN_KEY` and `RELEASE_KEY` the same way,
+     and the release key also as the GitHub secret `WOWGET_RELEASE_KEY`
+     (release-on-merge passes it to the release workflow). Without that
+     GitHub secret the release workflow skips the version announcement with
+     a warning.
 
   | Secret | Where | Used for |
   |---|---|---|
   | GitHub token, read-only public access | Worker | `/v1/resolve`, GitHub search |
   | IP-hash salt | Worker | rate-limit keys |
-  | Access service token (client id and secret) | GitHub Actions | release publication calling `/admin/api/version` |
-  | Cloudflare API token, Workers and D1 edit | GitHub Actions | deploying the service |
-  | Release signing key (ECDSA P-256 private key) | GitHub Actions, release job only | signing release zips |
+  | Admin key, `ADMIN_KEY` | Worker | signing in to the admin pages and signing their sessions |
+  | Release key, `RELEASE_KEY` (Worker) and `WOWGET_RELEASE_KEY` (GitHub Actions) | Worker and GitHub Actions | release publication calling `/admin/api/version` |
+  | Cloudflare API token (Workers Scripts, D1 and Workers Routes edit) and the account id, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions | deploying the service and applying D1 migrations |
+  | Release signing key (ECDSA P-256 private key), `WOWGET_SIGNING_KEY` | GitHub Actions, release build job only | signing release zips |
   | Better Auth secret | Worker | signing and encrypting dashboard sessions and auth tokens |
 
   The passkey relying-party ID and allowed origins are Worker configuration,
   not secrets, and are fixed before the first enrollment.
 - Keeping the service code public adds no attack surface: the public client
   already shows every endpoint, and the defences (rate limits, size caps,
-  host allowlists, Access, secrets) do not depend on the code being hidden.
+  host allowlists, admin keys, secrets) do not depend on the code being hidden.
 - `WOWGET_API_URL` lets anyone point the client at their own deployment.
 
 ## Abuse and failure
@@ -425,32 +575,40 @@ CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- versi
 | A compromised service sends a malicious addon download | Client host allowlist on each redirect hop and hash verification. The service still chooses the URL and expected hash, so addon provenance remains a trust boundary. |
 | A compromised service pushes a client update | Clients use the advertised version only, fetch from the project's GitHub releases, and verify the project signature. |
 | Service down | Local inspection and removal, direct URL sources, and the registry snapshot keep working. Public resolution, search and dashboard sync report a network failure. |
-| Free-plan limits reached | Measure load and expose aggregate counters. The maintainer decides whether to change limits or move plans. |
+| Usage beyond the plan's included quotas | Analytics Engine counters on the Service page and a Cloudflare billing notification. The maintainer decides whether to tighten limits. |
 
 ## Phases
 
 0. Confirm the platform limits. Deploy a skeleton with `/v1/version` and
    GitHub `/v1/resolve` behind `WOWGET_API_URL`, and measure CPU and upstream
    requests on cold batches, including older flavor-compatible builds
-   and pinned releases. Benchmark the full catalogue import and ZIP checks
-   on Cloudflare before choosing the production plan.
+   and pinned releases.
 1. Public `/v1/resolve`, `/v1/version` and the release cache. `/v1/registry`
-   serves a JSON registry built from `registry/addons.toml` at deploy time,
-   so the existing registry check, daily update and suggestion workflows keep
-   working unchanged.
+   served a JSON registry built from `registry/addons.toml` at deploy time,
+   so the GitHub registry check, daily update and suggestion workflows kept
+   working until phase 3a.
 2. Public `/v1/search` over the registry and the WoWInterface catalogue. The
-   catalogue import runs as a scheduled GitHub Actions job with the existing
-   projection code, writing to D1 with Wrangler and the deploy token, so the
-   Free-or-Paid decision waits for the benchmark.
+   catalogue import runs as a scheduled Workflow.
 
 Phases 0 to 2 are the service side of the vertical slice (see
 SPEC-POWERSHELL.md, "Phases"): no accounts, admin interface, suggestion
 queue or web pages yet.
 
-3. Move the registry into D1 and add the private admin interface, the
-   suggestion queue, the public web catalogue and scheduled verification,
-   where the "heavy jobs" decision places it. Retire the legacy registry and
-   suggestion workflows.
+3. Phase 3 is split around the 1.0 release (decided 2026-11-30):
+   - **3a, before 1.0.** Move the registry into D1 with one import and
+     remove `registry/addons.toml`. Add the private admin interface with
+     the Registry pages, the audit table and `/admin/api/version`, which the
+     release workflow calls so `/v1/version` answers. Run the registry checks
+     as a scheduled Workflow, with their results on the admin pages. The
+     GitHub registry check, daily update and suggestion workflows retire
+     with the TOML file; until the suggestion queue exists, suggestion
+     issues are added by hand in the admin pages. The registry is edited
+     only in the admin pages; there is no separate admin JSON API beyond
+     `/admin/api/version`.
+   - **3b, after 1.0.** The suggestion queue (`POST /v1/suggestions`, its
+     check Workflow and admin page); the
+     Service page; the public web catalogue, and with it the option of a
+     public registry change history.
 4. Prototype Better Auth signup, sessions and device approval on
    Workers with D1. Then add the optional dashboard and sync for
    independent devices. Add discovery with a separate opt-out and batch
@@ -467,11 +625,6 @@ queue or web pages yet.
   contributions on (dropping the device link when queueing), or keep the
   separate request with a delayed, randomized submission and word the
   disclosure as "not stored with your account". Decide before phase 4.
-- **Where heavy jobs run.** Full catalogue imports and ZIP inspection are
-  unlikely to fit the Free plan's 10 ms CPU per invocation. Choose between
-  Workers Paid with all jobs on Cloudflare, and keeping those two jobs in
-  GitHub Actions (free) posting results to the admin API. Decide with the
-  phase 0 benchmark.
 - **Better Auth and email.** Check whether its user schema requires an email
   before building signup; if it does, choose between a placeholder value and
   the SimpleWebAuthn alternative above.

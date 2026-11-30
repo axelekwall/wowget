@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        A bot checks every addon below on each game flavor, the same way the registry check does,
-        and opens a pull request with the ones that install. Editing this issue runs it again.
+        The maintainer checks every addon below on each game flavor and adds the ones that
+        install to the registry.
   - type: textarea
     id: addons
     attributes:

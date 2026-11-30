@@ -78,17 +78,19 @@ description = "Quest helper for Classic"  # optional, one line
 
 ### Check script and CI
 
-`bun run registry:check` (`scripts/check-registry.ts`):
+`node scripts/check-registry.ts` in `service/`:
 
 1. Validates the file: required keys, unique names and aliases, parseable
    sources, known flavors.
 2. For each entry and each flavor in `FLAVORS`, resolves the source with the
-   same `Source` code the CLI uses, sharing one `HttpClient` so release
+   same `Source` code the service uses, sharing one `CachedHttp` so release
    lookups are reused across flavors.
-3. When `Resolved.flavorVerified` is false (WoWInterface), downloads the zip
-   once per entry, extracts it to a temp directory and runs
+3. Downloads each resolved zip once per entry, checks it against the MD5 or
+   SHA-256 the source publishes, and reads its addon folders in memory. When
+   `Resolved.flavorVerified` is false (WoWInterface), runs
    `folderSupportsFlavor` on each addon folder, the same check the installer
-   runs. `unknown` counts as not supported.
+   runs. `unknown` counts as not supported. A download or checksum failure is
+   reported as "could not be checked" and does not fail the run.
 4. Compares the supported set with `flavors` and the extracted folder names
    with `folders`. A disabled entry matches while it installs on no flavor.
    Prints one line per mismatch and exits 1 if there is any.

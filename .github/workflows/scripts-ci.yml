@@ -1,0 +1,24 @@
+name: Scripts CI
+
+# The repository scripts in scripts/ (release versioning, PR title lint, review status) run on
+# plain Node with its built-in TypeScript type stripping and test runner.
+on:
+  push:
+    branches: [main]
+    paths: ["scripts/**", ".github/workflows/scripts-ci.yml"]
+  pull_request:
+    paths: ["scripts/**", ".github/workflows/scripts-ci.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - run: node --test "scripts/*.test.ts"
