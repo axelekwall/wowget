@@ -78,7 +78,7 @@ description = "Quest helper for Classic"  # optional, one line
 
 ### Check script and CI
 
-`bun run registry:check` (`scripts/check-registry.ts`):
+`node scripts/check-registry.ts` in `service/`:
 
 1. Validates the file: required keys, unique names and aliases, parseable
    sources, known flavors.

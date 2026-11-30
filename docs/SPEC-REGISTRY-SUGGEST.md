@@ -75,7 +75,7 @@ write token:
 
 1. **check** (`contents: read`, `issues: read`): reads the issue body with
    `gh` into a file (never into a shell command), runs
-   `scripts/suggest-registry.ts`, and uploads the resulting
+   `service/scripts/suggest-registry.ts`, and uploads the resulting
    `registry/addons.toml` and a Markdown report as an artifact.
 2. **publish** (`contents: write`, `pull-requests: write`, `issues: write`):
    refuses an artifact that does not start with the current registry file
@@ -87,10 +87,10 @@ write token:
 Editing the issue reruns both jobs from the current `main`, so a suggestion
 whose branch conflicts with a merged one is fixed by editing the issue.
 
-### `scripts/suggest-registry.ts`
+### `service/scripts/suggest-registry.ts`
 
 ```
-bun scripts/suggest-registry.ts --body <file> [--file registry/addons.toml] [--report <file>]
+node scripts/suggest-registry.ts --body <file> [--file ../registry/addons.toml] [--report <file>]
 ```
 
 1. Takes the `### Addons` section of the body (the whole body when there is

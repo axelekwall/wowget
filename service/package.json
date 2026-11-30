@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "fflate": "0.8.3",
     "hono": "4.13.19",
     "valibot": "1.5.0"
   },

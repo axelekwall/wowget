@@ -37,6 +37,9 @@ export default defineConfig({
       "migrate:local": { command: "node scripts/migrate.ts --local", cache: false },
       "migrate:remote": { command: "node scripts/migrate.ts --remote", cache: false },
       "catalogue:import": { command: "node scripts/import-catalogue.ts", cache: false },
+      // Arguments after the task name are passed on, e.g. `vp run registry:check --only Questie`.
+      "registry:check": { command: "node scripts/check-registry.ts", cache: false },
+      "registry:suggest": { command: "node scripts/suggest-registry.ts", cache: false },
     },
   },
   test: {
