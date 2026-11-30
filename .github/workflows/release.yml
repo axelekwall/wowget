@@ -25,6 +25,7 @@ on:
       - "client/launchers/**"
       - "client/release-public-key.txt"
       - "client/runtime.json"
+      - "service/scripts/build-registry.ts"
 
 permissions:
   contents: read
@@ -52,6 +53,18 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/pwsh"
           chmod +x "$RUNNER_TEMP/pwsh/pwsh"
           echo "PWSH=$RUNNER_TEMP/pwsh/pwsh" >> "$GITHUB_ENV"
+      # Installs Vite+, Node 26 and the pnpm version in service/package.json, then runs `vp install`.
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          working-directory: service
+          node-version: "26"
+          cache: true
+          run-install: |
+            args: ["--frozen-lockfile"]
+      # The registry snapshot in the zip: the document the service serves, from registry/addons.toml.
+      - name: Build the registry snapshot
+        working-directory: service
+        run: node scripts/build-registry.ts --json "$RUNNER_TEMP/registry.json"
       - name: Make a throwaway signing key
         if: github.event_name == 'pull_request'
         run: |
@@ -65,7 +78,7 @@ jobs:
         env:
           WOWGET_SIGNING_KEY: ${{ github.event_name != 'pull_request' && secrets.WOWGET_SIGNING_KEY || '' }}
         run: |
-          "$PWSH" -NoLogo -NoProfile -File client/build-release.ps1 -Version "$TAG" -OutDir dist/client $PUBLIC_KEY_ARGS $SIGNING_KEY_ARGS
+          "$PWSH" -NoLogo -NoProfile -File client/build-release.ps1 -Version "$TAG" -OutDir dist/client -RegistryJson "$RUNNER_TEMP/registry.json" $PUBLIC_KEY_ARGS $SIGNING_KEY_ARGS
           ls -l dist/client
       - uses: actions/upload-artifact@v4
         with:
