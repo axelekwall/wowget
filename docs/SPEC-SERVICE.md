@@ -27,8 +27,8 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 - Cloudflare Workers, TypeScript, in `service/` in this repository, deployed
   with the `cf` CLI from `service/cloudflare.config.ts`.
-- **One origin**, `https://wowget.axelekwall.se`, the client's default
-  `WOWGET_API_URL`. The Worker answers it as a Workers Custom Domain on the
+- **One origin**, `https://wowget.axelekwall.se`, the default
+  `WOWGET_API_URL` of upstream's client releases. The Worker answers it as a Workers Custom Domain on the
   maintainer's zone, and routes by path: the API under `/v1`, the public web
   catalogue and dashboard at the root, the admin interface under `/admin`.
   One origin keeps dashboard cookies, the passkey relying party and device

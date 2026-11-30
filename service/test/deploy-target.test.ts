@@ -21,4 +21,10 @@ describe("deployTarget", () => {
       }),
     ).toEqual({ accountId: "fork-account", databaseId: "fork-db", domain: "wowget.example.com" });
   });
+
+  test("refuses another account with upstream's database or domain", () => {
+    expect(() => deployTarget({ CLOUDFLARE_ACCOUNT_ID: "fork-account", WOWGET_DOMAIN: "wowget.example.com" })).toThrow(
+      /WOWGET_D1_DATABASE_ID/,
+    );
+  });
 });

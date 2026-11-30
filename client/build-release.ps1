@@ -29,9 +29,9 @@ Set-StrictMode -Version 3.0
 $Version = $Version.TrimStart('v')
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Version `"$Version`" is not a release version such as 1.2.0." }
 # Both end up in PowerShell and sh string literals and in replacement patterns, so only plain names pass.
-if ($ReleaseRepo -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$') { throw "ReleaseRepo `"$ReleaseRepo`" is not a GitHub repository such as owner/wowget." }
+if ($ReleaseRepo -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+\z') { throw "ReleaseRepo `"$ReleaseRepo`" is not a GitHub repository such as owner/wowget." }
 $ServiceUrl = $ServiceUrl.TrimEnd('/')
-if ($ServiceUrl -notmatch '^https://[A-Za-z0-9.-]+(:\d+)?$') { throw "ServiceUrl `"$ServiceUrl`" is not an https origin such as https://wowget.example.com." }
+if ($ServiceUrl -notmatch '^https://[A-Za-z0-9.-]+(:\d+)?\z') { throw "ServiceUrl `"$ServiceUrl`" is not an https origin such as https://wowget.example.com." }
 
 $module = Import-Module ([System.IO.Path]::Combine($PSScriptRoot, 'Wowget', 'Wowget.psd1')) -Force -PassThru
 $utf8 = [System.Text.UTF8Encoding]::new($false)

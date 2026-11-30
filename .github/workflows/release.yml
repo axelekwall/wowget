@@ -59,6 +59,13 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/pwsh"
           chmod +x "$RUNNER_TEMP/pwsh/pwsh"
           echo "PWSH=$RUNNER_TEMP/pwsh/pwsh" >> "$GITHUB_ENV"
+      # A fork's clients ask the release's service for the latest version and download it from the
+      # fork's releases, so a fork that publishes runs its own service.
+      - name: Check the service of a fork's release
+        if: github.event_name != 'pull_request' && github.repository != 'axelekwall/wowget' && vars.WOWGET_DOMAIN == ''
+        run: |
+          echo "::error::Set the repository variable WOWGET_DOMAIN to this fork's service; its clients would otherwise take upstream's versions."
+          exit 1
       # The registry snapshot in the zip: what the service serves at release time. A pull request
       # uses the client tests' small registry, so it does not depend on the deployed service.
       - name: Fetch the registry snapshot

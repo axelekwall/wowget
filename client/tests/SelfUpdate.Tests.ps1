@@ -111,10 +111,12 @@ InModuleScope Wowget {
             $ps1 | Should -Match ([regex]::Escape("else { 'https://wowget.example.com' }"))
         }
 
-        It 'refuses a release repository that is not owner/name' {
-            $build = & ([System.Environment]::ProcessPath) -NoLogo -NoProfile -File ([System.IO.Path]::Combine($PSScriptRoot, '..', 'build-release.ps1')) -Version 9.9.9 -OutDir ([System.IO.Path]::Combine($script:WgBuild, 'bad')) -SigningKeyPath ([System.IO.Path]::Combine($script:WgBuild, 'key.pem')) -RegistryJson ([System.IO.Path]::Combine($PSScriptRoot, 'registry.json')) -ReleaseRepo "o'wner/name" 2>&1
-            $LASTEXITCODE | Should -Not -Be 0
-            "$build" | Should -Match 'ReleaseRepo'
+        It 'refuses a release repository that is not owner/name and a service that is not an https origin' {
+            foreach ($case in @(@('-ReleaseRepo', "o'wner/name", 'ReleaseRepo'), @('-ServiceUrl', 'http://wowget.example.com', 'ServiceUrl'))) {
+                $build = & ([System.Environment]::ProcessPath) -NoLogo -NoProfile -File ([System.IO.Path]::Combine($PSScriptRoot, '..', 'build-release.ps1')) -Version 9.9.9 -OutDir ([System.IO.Path]::Combine($script:WgBuild, 'bad')) -SigningKeyPath ([System.IO.Path]::Combine($script:WgBuild, 'key.pem')) -RegistryJson ([System.IO.Path]::Combine($PSScriptRoot, 'registry.json')) $case[0] $case[1] 2>&1
+                $LASTEXITCODE | Should -Not -Be 0
+                "$build" | Should -Match $case[2]
+            }
         }
     }
 
