@@ -1,18 +1,21 @@
 // Codex review status and unresolved review threads for pull requests.
 //
-//   bun scripts/pr-reviews.ts [<pr>…] [--all] [--json]
+//   node scripts/pr-reviews.ts [<pr>…] [--all] [--json]
 //       Codex's review state for each PR's head commit and its unresolved review threads
 //       (every open PR when none is named; --all includes resolved threads).
-//   bun scripts/pr-reviews.ts wait <pr> [--timeout <minutes>]
+//   node scripts/pr-reviews.ts wait <pr> [--timeout <minutes>]
 //       polls until Codex has reviewed the PR's head commit, then lists its threads.
 //       Exits 0 when nothing is unresolved, 1 when threads remain, 2 when Codex comments instead
 //       of reviewing or on timeout (default 20 minutes).
-//   bun scripts/pr-reviews.ts reply <thread-id> <body…>
-//   bun scripts/pr-reviews.ts resolve <thread-id>…
+//   node scripts/pr-reviews.ts reply <thread-id> <body…>
+//   node scripts/pr-reviews.ts resolve <thread-id>…
 //
 // Codex reviews a PR when it is opened or marked ready for review, and when someone comments
 // `@codex review`. A push to an open PR does not start a new review. Its summary comment carries a
 // machine-readable `codex-review-state:v1` marker naming the reviewed commit and each review's status.
+
+import { spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const CODEX_LOGIN = "chatgpt-codex-connector";
 const STATE_MARKER = /<!--\s*codex-review-state:v1\s+(\{[\s\S]*?\})\s*-->/;
@@ -188,8 +191,15 @@ function codexSummary(pr: PullRequest): string {
 }
 
 async function gh(args: string[]): Promise<string> {
-  const proc = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe" });
-  const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  const proc = spawn("gh", args, { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  let err = "";
+  proc.stdout.setEncoding("utf8").on("data", (chunk: string) => (out += chunk));
+  proc.stderr.setEncoding("utf8").on("data", (chunk: string) => (err += chunk));
+  const code = await new Promise<number | null>((resolve, reject) => {
+    proc.on("error", reject);
+    proc.on("close", resolve);
+  });
   if (code !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${err.trim()}`);
   return out;
 }
@@ -332,15 +342,15 @@ async function wait(number: number, timeoutMinutes: number): Promise<number> {
       return 2;
     }
     console.error(`#${number}: ${codexSummary(pr)}; checking again in ${POLL_SECONDS}s`);
-    await Bun.sleep(POLL_SECONDS * 1000);
+    await sleep(POLL_SECONDS * 1000);
   }
 }
 
 const USAGE = `usage:
-  bun scripts/pr-reviews.ts [<pr>…] [--all] [--json]
-  bun scripts/pr-reviews.ts wait <pr> [--timeout <minutes>]
-  bun scripts/pr-reviews.ts reply <thread-id> <body…>
-  bun scripts/pr-reviews.ts resolve <thread-id>…`;
+  node scripts/pr-reviews.ts [<pr>…] [--all] [--json]
+  node scripts/pr-reviews.ts wait <pr> [--timeout <minutes>]
+  node scripts/pr-reviews.ts reply <thread-id> <body…>
+  node scripts/pr-reviews.ts resolve <thread-id>…`;
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;

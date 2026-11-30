@@ -1,8 +1,9 @@
 // Works out the next release from the Conventional Commits since the last stable tag.
 //
-//   bun scripts/release-version.ts           prints the next tag; with GITHUB_OUTPUT set,
+//   node scripts/release-version.ts           prints the next tag; with GITHUB_OUTPUT set,
 //                                            also writes `tag`, `previous` and `release`
-//   bun scripts/release-version.ts --lint T  exits 1 when T is not a Conventional Commit header
+//   node scripts/release-version.ts --lint T  exits 1 when T is not a Conventional Commit header
+import { spawnSync } from "node:child_process";
 import { appendFile } from "node:fs/promises";
 
 export type Bump = "major" | "minor" | "patch";
@@ -50,18 +51,18 @@ export function bumpFor(messages: string[]): Bump | undefined {
   return bump;
 }
 
-/** Applies `bump` to a "x.y.z" version. Before 1.0 a breaking change bumps the minor version. */
+/** Applies `bump` to a "x.y.z" version. A breaking change before 1.0 releases 1.0.0. */
 export function nextVersion(current: string, bump: Bump): string {
   const [major, minor, patch] = current.split(".").map(Number) as [number, number, number];
-  if (bump === "major" && major > 0) return `${major + 1}.0.0`;
-  if (bump === "major" || bump === "minor") return `${major}.${minor + 1}.0`;
+  if (bump === "major") return `${major + 1}.0.0`;
+  if (bump === "minor") return `${major}.${minor + 1}.0`;
   return `${major}.${minor}.${patch + 1}`;
 }
 
 function git(...args: string[]): string {
-  const result = Bun.spawnSync(["git", ...args], { stdout: "pipe", stderr: "pipe" });
-  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr.toString().trim()}`);
-  return result.stdout.toString();
+  const result = spawnSync("git", args, { encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${(result.stderr ?? "").trim()}`);
+  return result.stdout;
 }
 
 /** The newest `vX.Y.Z` tag reachable from HEAD; pre-release tags are skipped. */

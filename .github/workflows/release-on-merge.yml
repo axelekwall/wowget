@@ -28,11 +28,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
         with:
-          bun-version: 1.4.4
+          node-version: "26"
       - id: next
-        run: bun scripts/release-version.ts
+        run: node scripts/release-version.ts
 
   release:
     needs: version

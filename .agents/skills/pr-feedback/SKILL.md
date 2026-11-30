@@ -12,13 +12,13 @@ also keeps one summary comment naming the commit it reviewed. Only that comment 
 of the head commit; a 👍 reaction can be left over from an earlier commit.
 Human reviewers' threads go through the same steps.
 
-`bun scripts/pr-reviews.ts` does the GitHub side:
+`node scripts/pr-reviews.ts` does the GitHub side:
 
 ```
-bun scripts/pr-reviews.ts wait <pr> [--timeout <minutes>]   wait for Codex on the head commit
-bun scripts/pr-reviews.ts <pr> [--all] [--json]              status and unresolved threads
-bun scripts/pr-reviews.ts reply <thread-id> <body…>          answer a thread
-bun scripts/pr-reviews.ts resolve <thread-id>…               resolve threads
+node scripts/pr-reviews.ts wait <pr> [--timeout <minutes>]   wait for Codex on the head commit
+node scripts/pr-reviews.ts <pr> [--all] [--json]              status and unresolved threads
+node scripts/pr-reviews.ts reply <thread-id> <body…>          answer a thread
+node scripts/pr-reviews.ts resolve <thread-id>…               resolve threads
 ```
 
 `wait` exits 0 when the head commit is reviewed with nothing unresolved, 1 when threads remain
@@ -27,7 +27,7 @@ commit in time (20 minutes by default). A review usually takes a few minutes.
 
 ## 1. Wait for the review
 
-Run `bun scripts/pr-reviews.ts wait <pr>`. On exit 0 there is nothing to do; go to step 6. On
+Run `node scripts/pr-reviews.ts wait <pr>`. On exit 0 there is nothing to do; go to step 6. On
 exit 2, read what it printed:
 
 - Codex commented instead of reviewing, for example asking for a Codex environment for the
@@ -59,7 +59,7 @@ the code may have moved without fixing the problem.
   predates the change. Otherwise leave it and list it in your report as a follow-up.
 - A fix that needs a decision the working agreement reserves (a format change, a new
   dependency, contradicting a spec): stop and ask.
-- Run `bun run typecheck` and `bun test`, then commit with a normal Conventional Commit message
+- Run the checks `AGENTS.md` lists for what the fix touches, then commit with a normal Conventional Commit message
   that describes the change, not the review.
 
 ## 4. Answer every thread
