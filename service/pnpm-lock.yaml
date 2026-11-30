@@ -199,8 +199,8 @@ importers:
         specifier: 2.0.0-rc.6
         version: 2.0.0-rc.6(@types/node@26.6.11)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@26.6.11)(esbuild@0.28.2)(typescript@7.0.2))(workerd@1.20261123.1)
       '@cloudflare/vitest-plugin':
-        specifier: 1.9.2
-        version: 1.9.2(@types/node@26.6.11)(vitest@5.1.1)
+        specifier: 1.10.0
+        version: 1.10.0(@types/node@26.6.11)(vitest@5.1.1)
       '@cloudflare/workers-types':
         specifier: 5.20261128.1
         version: 5.20261128.1
@@ -266,8 +266,8 @@ packages:
     peerDependencies:
       vite: ^7.0.0 || ^8.0.0
 
-  '@cloudflare/vitest-plugin@1.9.2':
-    resolution: {integrity: sha512-5kvabPtAcJNg/VMZyJ6M3dczw02eG8miWXOst1xMQLqKG9ItWYtzeln/q9+FV0T57Gg8ftLXjZS9mzoYfnxBdQ==}
+  '@cloudflare/vitest-plugin@1.10.0':
+    resolution: {integrity: sha512-iGnweIqaQxj+lz8uwnK96B1pJeGTwIyMdjx8/vw5UcnbRp1iMTllvII1EfhXzbhd7/zauXsf7LPnIT27W6Weog==}
     peerDependencies:
       vitest: 5.1.1
 
@@ -1906,11 +1906,11 @@ snapshots:
       - utf-8-validate
       - workerd
 
-  '@cloudflare/vitest-plugin@1.9.2(@types/node@26.6.11)(vitest@5.1.1)':
+  '@cloudflare/vitest-plugin@1.10.0(@types/node@26.6.11)(vitest@5.1.1)':
     dependencies:
       cjs-module-lexer: 1.2.3
       esbuild: 0.28.2
-      miniflare: 5.20261123.1-beta(@types/node@26.6.11)
+      miniflare: 5.20261127.0-beta(@types/node@26.6.11)
       vitest: 5.1.1(@types/node@26.6.11)(@vitest/browser-preview@5.1.1)(@vitest/ui@5.1.1)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@26.6.11)(esbuild@0.28.2)(typescript@7.0.2))
       zod: 4.6.6
     transitivePeerDependencies:
