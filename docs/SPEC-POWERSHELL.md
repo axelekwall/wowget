@@ -108,10 +108,11 @@ push code to clients:
 - The public key is defined once, in `client/release-public-key.txt` (base64
   SubjectPublicKeyInfo). The build script copies it into the zip, where the
   module reads it from the app directory, and fills it into both installers.
-  Self-update refuses a zip whose signature does not verify with it. Until the
-  maintainer creates the key, the file holds a placeholder, and the build
-  script refuses to build. The build script also refuses a signing key that
-  does not belong to that public key.
+  Self-update refuses a zip whose signature does not verify with it. The
+  maintainer keeps a copy of the private key outside GitHub: self-update trusts
+  the key of the installed app, so a new key reaches users only in a release
+  signed with the old one, and losing it means every user reinstalls. The build
+  script refuses a signing key that does not belong to that public key.
 - `install.ps1` runs in Windows PowerShell 5.1, whose .NET Framework lacks
   `ImportSubjectPublicKeyInfo`, so it verifies through CNG (`ECDsaCng` with
   the key as an `ECCPUBLICBLOB` and the DER signature converted to r||s).
