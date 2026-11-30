@@ -43,7 +43,7 @@ InModuleScope Wowget {
         }
 
         It 'reads WOWGET_API_URL, with off turning the service off' {
-            Get-WowgetApiUrl @{} | Should -Be 'https://api.wowget.dev'
+            Get-WowgetApiUrl @{} | Should -Be 'https://wowget.axelekwall.se'
             Get-WowgetApiUrl @{ WOWGET_API_URL = 'http://localhost:8787/' } | Should -Be 'http://localhost:8787'
             Get-WowgetApiUrl @{ WOWGET_API_URL = 'off' } | Should -Be 'off'
         }

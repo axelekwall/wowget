@@ -67,7 +67,7 @@ function ConvertFrom-WowgetResolveResult {
         return New-WowgetError $mapped $message
     }
     foreach ($key in 'releaseId', 'filename', 'url') { if (-not (Test-WowgetNonEmptyString $Result[$key])) { return & $invalid } }
-    foreach ($key in 'version', 'sha256', 'md5', 'publishedAt') { if (-not (Test-WowgetOptionalString $Result[$key])) { return & $invalid } }
+    foreach ($key in 'version', 'sha256', 'md5', 'publishedAt', 'note') { if (-not (Test-WowgetOptionalString $Result[$key])) { return & $invalid } }
     if ($Result['sha256'] -and $Result['sha256'] -notmatch '^[0-9a-fA-F]{64}$') { return & $invalid }
     if ($Result['md5'] -and $Result['md5'] -notmatch '^[0-9a-fA-F]{32}$') { return & $invalid }
     $folders = $Result['folders']
@@ -80,7 +80,7 @@ function ConvertFrom-WowgetResolveResult {
     return [pscustomobject]@{
         Source = $Item.source; ReleaseId = $Result['releaseId']; Version = $version; Filename = $Result['filename']
         DownloadUrl = $uri.AbsoluteUri; FlavorVerified = ($Result['flavorVerified'] -eq $true); LocalPath = $null
-        Sha256 = $Result['sha256']; Md5 = $Result['md5']; AllowedHosts = $script:DownloadHosts; Note = $null
+        Sha256 = $Result['sha256']; Md5 = $Result['md5']; AllowedHosts = $script:DownloadHosts; Note = $Result['note']
         Folders = $(if ($null -ne $folders) { [string[]]@($folders) } else { $null }); PublishedAt = $Result['publishedAt']
     }
 }

@@ -1,7 +1,7 @@
 # Curated addons for `wowget search` and `wowget add <name>`. See docs/SPEC-SEARCH.md.
 #
-# flavors and folders must match what the source installs today; `bun run registry:check`
-# verifies every entry and prints the values it found when they differ. Order is the
+# flavors and folders must match what the source installs today; `node scripts/check-registry.ts`
+# in service/ verifies every entry and prints the values it found when they differ. Order is the
 # ranking among registry results, roughly by popularity.
 
 [[addon]]

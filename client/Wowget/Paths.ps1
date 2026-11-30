@@ -127,7 +127,7 @@ function Get-WowgetGameDirCandidates {
 function Get-WowgetApiUrl {
     param([hashtable]$Env = (Get-WowgetProcessEnv))
     $value = Get-WowgetEnvValue $Env 'WOWGET_API_URL'
-    if (-not $value) { return 'https://api.wowget.dev' }
+    if (-not $value) { return 'https://wowget.axelekwall.se' }
     if ($value -eq 'off') { return 'off' }
     return $value.TrimEnd('/')
 }

@@ -185,6 +185,9 @@ importers:
 
   .:
     dependencies:
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       hono:
         specifier: 4.13.19
         version: 4.13.19

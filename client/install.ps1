@@ -25,7 +25,7 @@ function Install-Wowget {
 
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'wowget: only 64-bit Windows is supported.' }
     $root = if ($env:WOWGET_INSTALL_DIR) { $env:WOWGET_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'wowget' }
-    $api = if ($env:WOWGET_API_URL) { $env:WOWGET_API_URL.TrimEnd('/') } else { 'https://api.wowget.dev' }
+    $api = if ($env:WOWGET_API_URL) { $env:WOWGET_API_URL.TrimEnd('/') } else { 'https://wowget.axelekwall.se' }
 
     # Downloads, or copies when $From is a local path or file: URL.
     function Get-File([string]$From, [string]$To) {
@@ -127,8 +127,15 @@ function Install-Wowget {
         }
         New-Item -ItemType Directory -Force -Path (Join-Path $root 'app') | Out-Null
         $appDir = Join-Path $root "app\$version"
-        if (Test-Path -LiteralPath $appDir) { Move-Item -LiteralPath $appDir -Destination (Join-Path $tmp 'app-old') }
-        Move-Item -LiteralPath $appTmp -Destination $appDir
+        # Reinstalling the same version moves the working copy aside; it goes back if the new one
+        # cannot take its place, since the finally block deletes everything under $tmp.
+        $appOld = Join-Path $tmp 'app-old'
+        if (Test-Path -LiteralPath $appDir) { Move-Item -LiteralPath $appDir -Destination $appOld }
+        try { Move-Item -LiteralPath $appTmp -Destination $appDir }
+        catch {
+            if (Test-Path -LiteralPath $appOld) { Move-Item -LiteralPath $appOld -Destination $appDir -ErrorAction SilentlyContinue }
+            throw "wowget: could not move wowget $version into $(Join-Path $root 'app'); the installed version is unchanged. $($_.Exception.Message)"
+        }
 
         $bin = Join-Path $root 'bin'
         New-Item -ItemType Directory -Force -Path $bin | Out-Null
@@ -178,9 +185,6 @@ function Install-Wowget {
         if ($LASTEXITCODE -ne 0) { throw "wowget: the installed wowget does not start; run $bin\wowget.cmd --version to see why." }
         Write-Host "Installed $installed to $root"
         Write-Host 'wowget needs no account, and installing and using it uploads nothing about your addons.'
-        Write-Host 'If you later enroll a device for sync, explicit syncs contribute public addon IDs to the'
-        Write-Host 'catalogue unless you opt out: run this installer with WOWGET_CATALOGUE_CONTRIBUTIONS=off, or'
-        Write-Host 'change the setting in the dashboard.'
     } finally {
         $ProgressPreference = $progress
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

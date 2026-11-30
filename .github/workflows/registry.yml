@@ -4,9 +4,16 @@ on:
   pull_request:
     paths:
       - "registry/**"
-      - "scripts/check-registry.ts"
-      - "src/core/registry.ts"
-      - "src/core/sources/**"
+      - "service/scripts/check-registry.ts"
+      - "service/package.json"
+      - "service/pnpm-lock.yaml"
+      - "service/src/errors.ts"
+      - "service/src/flavor.ts"
+      - "service/src/http.ts"
+      - "service/src/registry.ts"
+      - "service/src/registry-check/**"
+      - "service/src/sources/**"
+      - ".github/workflows/registry.yml"
   # Daily, since authors keep adding builds for new flavors; the run only opens a PR on changes.
   schedule:
     - cron: "0 6 * * *"
@@ -24,10 +31,14 @@ jobs:
         with:
           # The merge commit and its first parent, the base branch the PR merges into.
           fetch-depth: 2
-      - uses: oven-sh/setup-bun@v2
+      # Installs Vite+, Node 26 and the pnpm version in service/package.json, then runs `vp install`.
+      - uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          bun-version: 1.4.4
-      - run: bun install --frozen-lockfile
+          working-directory: service
+          node-version: "26"
+          cache: true
+          run-install: |
+            args: ["--frozen-lockfile"]
       # A PR that only edits the registry is checked on the entries it changes; upstream changes
       # to the others warn and are left to the scheduled update. A PR that changes code checks
       # every entry, so a regression in a source still fails.
@@ -37,9 +48,9 @@ jobs:
         run: |
           if git diff --quiet HEAD^1 HEAD -- . ':!registry/'; then
             git show HEAD^1:registry/addons.toml > "$RUNNER_TEMP/base.toml"
-            bun run registry:check --base "$RUNNER_TEMP/base.toml"
+            (cd service && node scripts/check-registry.ts --base "$RUNNER_TEMP/base.toml")
           else
-            bun run registry:check
+            (cd service && node scripts/check-registry.ts)
           fi
 
   # Puts what the sources install today into the registry and opens (or refreshes) one PR with it.
@@ -58,17 +69,22 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      # Installs Vite+, Node 26 and the pnpm version in service/package.json, then runs `vp install`.
+      - uses: voidzero-dev/setup-vp@v1.22.0
         with:
-          bun-version: 1.4.4
-      - run: bun install --frozen-lockfile
+          working-directory: service
+          node-version: "26"
+          cache: true
+          run-install: |
+            args: ["--frozen-lockfile"]
       - id: check
         name: Check the registry and write what was found
+        working-directory: service
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set +e
-          bun run registry:check --write --report "$RUNNER_TEMP/report.md"
+          node scripts/check-registry.ts --write --report "$RUNNER_TEMP/report.md"
           echo "status=$?" >> "$GITHUB_OUTPUT"
       - name: Open or update the pull request
         run: |

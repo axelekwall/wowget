@@ -39,7 +39,7 @@ rid="$os-$arch"
 root="${WOWGET_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/wowget}"
 case "$root" in /*) ;; *) root="$PWD/$root" ;; esac
 bin="$HOME/.local/bin"
-api="${WOWGET_API_URL:-https://api.wowget.dev}"
+api="${WOWGET_API_URL:-https://wowget.axelekwall.se}"
 
 # The Linux runtime aborts at start without libicu; invariant globalization lets it run.
 if [ "$os" = linux ] && [ -z "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-}" ]; then
@@ -113,10 +113,15 @@ if [ ! -x "$root/runtime/$rt_version/pwsh" ]; then
   rm -rf "$root/runtime/$rt_version"
   mv "$tmp/runtime" "$root/runtime/$rt_version"
 fi
+# Reinstalling the same version moves the working copy aside; it goes back if the new one cannot
+# take its place, since the exit trap deletes everything under $tmp.
 if [ -d "$root/app/$version" ]; then
   mv "$root/app/$version" "$tmp/app-old"
 fi
-mv "$tmp/app" "$root/app/$version"
+if ! mv "$tmp/app" "$root/app/$version"; then
+  if [ -d "$tmp/app-old" ]; then mv "$tmp/app-old" "$root/app/$version" || true; fi
+  fail "could not move wowget $version into $root/app; the installed version is unchanged"
+fi
 
 # The launcher, with the install root filled in.
 mkdir -p "$bin"
@@ -161,9 +166,6 @@ fi
 installed=$("$launcher" --version) || fail "the installed wowget does not start; run $launcher --version to see why"
 echo "Installed $installed to $root"
 echo "wowget needs no account, and installing and using it uploads nothing about your addons."
-echo "If you later enroll a device for sync, explicit syncs contribute public addon IDs to the"
-echo "catalogue unless you opt out: run this installer with WOWGET_CATALOGUE_CONTRIBUTIONS=off, or"
-echo "change the setting in the dashboard."
 if [ "${WOWGET_SKIP_PATH:-}" != 1 ]; then
   case ":$PATH:" in
     *":$bin:"*) ;;

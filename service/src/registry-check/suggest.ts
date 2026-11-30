@@ -1,27 +1,60 @@
-/**
- * Turns a registry suggestion issue into registry entries: checks each suggested source on every
- * flavor the way registry:check does and appends the ones that install somewhere.
- *
- *   bun scripts/suggest-registry.ts --body <file> [--file <path>] [--report <path>]
- *
- * The body is the issue body; its "### Addons" section holds one `<source> [name]` per line.
- * Exits 1 on a usage error or a GitHub rate limit. Rejected suggestions are reported, not failures.
- */
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { parseArgs } from "node:util";
-import { WowgetError } from "../src/core/errors.ts";
-import { HttpClient, type FetchFn } from "../src/core/http.ts";
-import { parseRegistry } from "../src/core/registry.ts";
-import { defaultAddonName, parseSource } from "../src/core/sources/parse.ts";
-import type { Http } from "../src/core/sources/types.ts";
-import { addonsSection, parseSuggestionLines, sourceKey, type Suggestion } from "../src/core/suggest.ts";
-import { checkEntry, mapLimited, tomlList, type EntryReport } from "./check-registry.ts";
+import { WowgetError } from "../errors.ts";
+import { defaultAddonName, parseSource } from "../sources/parse.ts";
+import { checkEntry, mapLimited, parseRegistryText, tomlList, type CheckDeps, type EntryReport } from "./check.ts";
 
 /** Most suggestions one issue is checked for, to bound the run. */
 export const MAX_SUGGESTIONS = 25;
 const MAX_NAME_LENGTH = 100;
+
+export interface Suggestion {
+  source: string;
+  name?: string;
+}
+
+/**
+ * A source string for comparing registry entries: GitHub owner and repo are case-insensitive.
+ * Unparseable strings compare as they are.
+ */
+export function sourceKey(source: string): string {
+  try {
+    const spec = parseSource(source);
+    if (spec.kind === "github") return `github:${spec.owner}/${spec.repo}`.toLowerCase();
+    return spec.raw;
+  } catch {
+    return source;
+  }
+}
+
+/**
+ * Suggestions from the issue form's addons field: `<source>` or `<source> <name>` per line.
+ * Blank lines, `#` comments, code fences and GitHub's "_No response_" are ignored.
+ */
+export function parseSuggestionLines(text: string): Suggestion[] {
+  const out: Suggestion[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith("```") || line === "_No response_") continue;
+    const match = /^(\S+)(?:\s+(.+))?$/.exec(line)!;
+    const name = match[2]?.trim();
+    out.push(name ? { source: match[1]!, name } : { source: match[1]! });
+  }
+  return out;
+}
+
+/** The `### Addons` section of an issue form body, or the whole body when it has none. */
+export function addonsSection(body: string): string {
+  const lines = body.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^#{1,6}\s+addons\s*$/i.test(l.trim()));
+  if (start === -1) return body;
+  const rest = lines.slice(start + 1);
+  // A "#" line inside the fenced field is a comment, not the next heading.
+  let fenced = false;
+  const end = rest.findIndex((l) => {
+    if (l.trim().startsWith("```")) fenced = !fenced;
+    return !fenced && /^#{1,6}\s/.test(l.trim());
+  });
+  return (end === -1 ? rest : rest.slice(0, end)).join("\n");
+}
 
 export interface Added {
   name: string;
@@ -38,13 +71,6 @@ export interface SuggestOutcome {
   rateLimited: boolean;
 }
 
-export interface SuggestDeps {
-  http: Http;
-  /** Holds downloads and extracted folders; the caller removes it. */
-  workDir: string;
-  fetch?: FetchFn;
-}
-
 export function entryText(entry: Added): string {
   return [
     "[[addon]]",
@@ -57,7 +83,7 @@ export function entryText(entry: Added): string {
 
 /**
  * Appends `block` after `text` with a blank line between. `text` stays a prefix of the result,
- * which the workflow checks before it publishes.
+ * which the suggestion workflow checks before it publishes.
  */
 function append(text: string, block: string): string {
   return `${text}${text.endsWith("\n") ? "" : "\n"}\n${block}\n`;
@@ -74,15 +100,21 @@ function noFlavorReason(report: EntryReport): string {
   return `installs on no flavor (${reasons.join("; ")})`;
 }
 
-export async function suggestEntries(registryText: string, body: string, deps: SuggestDeps): Promise<SuggestOutcome> {
-  const { entries, problems } = parseRegistry(registryText, { strict: true });
+/**
+ * Checks each suggestion in an issue body on every flavor and appends those that install
+ * somewhere to `registryText`, rejecting invalid, listed, repeated and uninstallable ones.
+ */
+export async function suggestEntries(registryText: string, body: string, deps: CheckDeps): Promise<SuggestOutcome> {
+  const { entries, problems } = parseRegistryText(registryText, { strict: true });
   if (problems.length) throw new Error(`the registry is invalid before any change:\n${problems.join("\n")}`);
   const listed = new Map(entries.map((e) => [sourceKey(e.source), e.name]));
 
   const rejected: SuggestOutcome["rejected"] = [];
   const reject = (s: Suggestion, reason: string) => rejected.push({ ...s, reason });
   const all = parseSuggestionLines(addonsSection(body));
-  for (const s of all.slice(MAX_SUGGESTIONS)) reject(s, `skipped: an issue is checked for at most ${MAX_SUGGESTIONS} addons`);
+  for (const s of all.slice(MAX_SUGGESTIONS)) {
+    reject(s, `skipped: an issue is checked for at most ${MAX_SUGGESTIONS} addons`);
+  }
 
   const seen = new Set<string>();
   const candidates: Suggestion[] = [];
@@ -109,7 +141,7 @@ export async function suggestEntries(registryText: string, body: string, deps: S
     try {
       const report = await checkEntry(
         { name: provisional, source: s.source, flavors: [], folders: [], aliases: [] },
-        { http: deps.http, workDir: join(deps.workDir, String(candidates.indexOf(s))), fetch: deps.fetch },
+        deps,
       );
       return { s, report, name: s.name ?? report.defaultName ?? provisional };
     } catch (err) {
@@ -132,7 +164,7 @@ export async function suggestEntries(registryText: string, body: string, deps: S
     const entry: Added = { name: c.name, source: c.s.source, flavors: c.report.supported, folders: c.report.folders };
     const next = append(text, entryText(entry));
     // Strict parsing catches name and alias clashes with existing and earlier entries.
-    const after = parseRegistry(next, { strict: true }).problems;
+    const after = parseRegistryText(next, { strict: true }).problems;
     if (after.length) {
       reject(c.s, after.map((p) => p.replace(/^addon #\d+ (\(.*?\): )?/, "")).join("; "));
       continue;
@@ -149,7 +181,7 @@ export async function suggestEntries(registryText: string, body: string, deps: S
  */
 function safe(text: string): string {
   const clipped = text.length > 300 ? `${text.slice(0, 300)}...` : text;
-  return clipped.replace(/`/g, "'").replace(/@/g, "@\u200b");
+  return clipped.replace(/`/g, "'").replace(/@/g, "@​");
 }
 
 export function reportMarkdown(outcome: SuggestOutcome): string {
@@ -168,36 +200,3 @@ export function reportMarkdown(outcome: SuggestOutcome): string {
   }
   return `${sections.join("\n\n") || "The issue lists no addons. Put one `<source> [name]` per line in the Addons field."}\n`;
 }
-
-async function main(argv: string[]): Promise<number> {
-  const { values } = parseArgs({
-    args: argv,
-    options: {
-      body: { type: "string" },
-      file: { type: "string" },
-      report: { type: "string" },
-    },
-  });
-  if (!values.body) {
-    console.error("--body <file> is required");
-    return 1;
-  }
-  const file = values.file ?? join(import.meta.dir, "..", "registry", "addons.toml");
-  const workDir = await mkdtemp(join(tmpdir(), "wowget-suggest-"));
-  let outcome: SuggestOutcome;
-  try {
-    outcome = await suggestEntries(await readFile(file, "utf8"), await readFile(values.body, "utf8"), {
-      http: new HttpClient(),
-      workDir,
-    });
-  } finally {
-    await rm(workDir, { recursive: true, force: true });
-  }
-  if (outcome.added.length) await writeFile(file, outcome.text);
-  const report = reportMarkdown(outcome);
-  console.log(report);
-  if (values.report) await writeFile(values.report, report);
-  return outcome.rateLimited ? 1 : 0;
-}
-
-if (import.meta.main) process.exitCode = await main(process.argv.slice(2));

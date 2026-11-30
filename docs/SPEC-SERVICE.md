@@ -27,6 +27,12 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 - Cloudflare Workers, TypeScript, in `service/` in this repository, deployed
   with the `cf` CLI from `service/cloudflare.config.ts`.
+- **One origin**, `https://wowget.axelekwall.se`, the client's default
+  `WOWGET_API_URL`. The Worker answers it as a Workers Custom Domain on the
+  maintainer's zone, and routes by path: the API under `/v1`, the public web
+  catalogue and dashboard at the root, the admin interface under `/admin`.
+  One origin keeps dashboard cookies, the passkey relying party and device
+  approval free of CORS. The `workers.dev` URL is turned off in production.
 - **D1** (SQLite) for the registry, suggestions, search index and release
   cache. The optional dashboard also uses D1 for accounts, credentials,
   devices, last reports and pending operations. D1 has no interactive
@@ -81,8 +87,10 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 ## Stack
 
-- Node 26 and pnpm in `service/`, a pnpm project of its own. The Bun client and `scripts/`
-  stay on Bun; the root `bun test` only scans `test/`.
+- Node 26 and pnpm in `service/`, a pnpm project of its own. The registry check and the
+  suggestion check (`scripts/check-registry.ts`, `scripts/suggest-registry.ts`) live here too
+  and reuse the service's sources; their zip and TOC inspection in `src/registry-check/` runs
+  in memory, so the scheduled checks of phase 3 can run it in a Workflow.
 - Vite+ (`vp`) is the service toolchain, configured in `service/vite.config.ts`: `vp check`
   checks formatting (Oxfmt), lints (Oxlint, type-aware) and type checks, `vp test` runs
   Vitest. The `vp run` tasks (`check`, `test`, `build`, `dev`, `deploy`) generate the

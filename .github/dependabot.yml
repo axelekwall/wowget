@@ -1,17 +1,32 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
-
 version: 2
 updates:
-  - package-ecosystem: "bun" # See documentation for possible values
-    directory: "/" # Location of package manifests
+  # The service workspace (pnpm). Dependabot's npm ecosystem reads pnpm-lock.yaml.
+  - package-ecosystem: "npm"
+    directory: "/service"
+    schedule:
+      interval: "weekly"
+    # pnpm refuses versions published within the last day, so a fresh release would fail the
+    # frozen install.
+    cooldown:
+      default-days: 2
+    groups:
+      # The cf CLI, the Vite and Vitest plugins and the Workers types move together, and the
+      # plugins share one Miniflare.
+      cloudflare:
+        patterns:
+          - "cf"
+          - "@cloudflare/*"
+      # Vite+ bundles Vite and Vitest; pnpm-workspace.yaml pins them through its catalog.
+      vite-plus:
+        patterns:
+          - "vite-plus"
+          - "vitest"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
     schedule:
       interval: "weekly"
     groups:
-      # @opentui/react pins an exact @opentui/core version, so the packages only work when
-      # bumped together.
-      opentui:
+      actions:
         patterns:
-          - "@opentui/*"
+          - "*"

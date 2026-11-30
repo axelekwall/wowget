@@ -187,10 +187,11 @@ the usual library directories and the variable is not set already.
    `bin\.wowget.exe.new-*` on Windows, and `~/.local/bin/wowget` when it is a
    Mach-O or ELF binary on macOS and Linux.
 7. Explain that installation and normal use need no account or inventory
-   upload. Explain that if the user later enrolls a device, explicit sync
-   contributes public addon IDs to the catalogue by default. Show how to
-   opt out during install or later. The installer accepts
-   `WOWGET_CATALOGUE_CONTRIBUTIONS=off` to save an opt-out before enrollment.
+   upload. The installer accepts `WOWGET_CATALOGUE_CONTRIBUTIONS=off` to save
+   an opt-out before enrollment. Once device sync ships (phase 4), it also
+   explains that an enrolled device's explicit syncs contribute public addon
+   IDs to the catalogue by default, and how to opt out during install or
+   later; until then it does not mention enrollment.
 
 Implementation notes:
 
@@ -333,7 +334,7 @@ Rules carried over from the Bun client:
 | Machine state (device sync metadata, target ID map, contribution setting, operation receipts, lock file) | `%LOCALAPPDATA%\wowget\state\` | `~/Library/Application Support/wowget/` | `$XDG_STATE_HOME/wowget/` | `WOWGET_STATE_DIR` |
 | Cache | `%LOCALAPPDATA%\wowget\cache\` | `~/Library/Caches/wowget/` | `$XDG_CACHE_HOME/wowget/` | `WOWGET_CACHE_DIR` |
 | Game directory | as SPEC-TARGETS-WINDOWS.md | | | `WOWGET_GAME_DIR`, `--game-dir` |
-| Service | `https://api.wowget.dev` (placeholder until the domain is chosen) | | | `WOWGET_API_URL` |
+| Service | `https://wowget.axelekwall.se` | | | `WOWGET_API_URL` |
 
 The machine state directory holds `sync.json` (enrollment, the map from
 manifest target names to opaque device-local target IDs, the last report

@@ -90,6 +90,12 @@ InModuleScope Wowget {
             $results[(Get-WowgetResolveKey $items[2])].Code | Should -Be 'source'
         }
 
+        It 'keeps the note the service returns with a release' {
+            $script:WgReleases['github:a/old|*'] = @{ ok = $true; releaseId = 'v1'; version = '1'; filename = 'a.zip'; url = 'https://github.com/dl/a.zip'; sha256 = $null; md5 = $null; flavorVerified = $true; folders = $null; note = 'newer releases have no forever build' }
+            $item = [pscustomobject]@{ source = 'github:a/old'; flavor = 'forever'; prerelease = $false; pin = $null }
+            (Invoke-WowgetResolve -ApiUrl 'https://api.test' -Items @($item))[(Get-WowgetResolveKey $item)].Note | Should -Be 'newer releases have no forever build'
+        }
+
         It 'turns a rate limit into a rate_limited error naming Retry-After, and other failures into network errors' {
             $item = [pscustomobject]@{ source = 'github:a/b'; flavor = 'forever'; prerelease = $false; pin = $null }
             $script:WgRoutes['https://api.test/v1/resolve'] = @{ StatusCode = 429; Headers = @{ 'Retry-After' = '30' }; Body = '{"error":{"code":"rate_limited","message":"slow down"}}' }
