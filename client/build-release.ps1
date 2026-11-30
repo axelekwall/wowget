@@ -11,20 +11,39 @@
 # must belong to the public key in release-public-key.txt (or -PublicKeyPath), the one place that key
 # is defined. registry.json is -RegistryJson, a /v1/registry document; the release workflow fetches
 # it from the service.
+#
+# -ReleaseRepo is the GitHub repository ("owner/name") the release is published in, which self-update,
+# the installers and the registry suggestion link use; -ServiceUrl is the client's default service.
+# Both default to upstream's; the release workflow passes its own repository and service.
 param(
     [Parameter(Mandatory)][string]$Version,
     [string]$OutDir = ([System.IO.Path]::Combine($PSScriptRoot, '..', 'dist', 'client')),
     [string]$SigningKeyPath,
     [string]$PublicKeyPath = ([System.IO.Path]::Combine($PSScriptRoot, 'release-public-key.txt')),
-    [Parameter(Mandatory)][string]$RegistryJson
+    [Parameter(Mandatory)][string]$RegistryJson,
+    [string]$ReleaseRepo = 'axelekwall/wowget',
+    [string]$ServiceUrl = 'https://wowget.axelekwall.se'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
 $Version = $Version.TrimStart('v')
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Version `"$Version`" is not a release version such as 1.2.0." }
+# Both end up in PowerShell and sh string literals and in replacement patterns, so only plain names pass.
+if ($ReleaseRepo -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$') { throw "ReleaseRepo `"$ReleaseRepo`" is not a GitHub repository such as owner/wowget." }
+$ServiceUrl = $ServiceUrl.TrimEnd('/')
+if ($ServiceUrl -notmatch '^https://[A-Za-z0-9.-]+(:\d+)?$') { throw "ServiceUrl `"$ServiceUrl`" is not an https origin such as https://wowget.example.com." }
 
 $module = Import-Module ([System.IO.Path]::Combine($PSScriptRoot, 'Wowget', 'Wowget.psd1')) -Force -PassThru
 $utf8 = [System.Text.UTF8Encoding]::new($false)
+
+# The module files' lines that name the version, the release repository and the service, with the
+# release's values.
+$stamps = @{
+    'Wowget.psm1'    = @("(?m)^\`$script:WowgetVersion = '[^']*'", "`$script:WowgetVersion = '$Version'")
+    'SelfUpdate.ps1' = @("(?m)^\`$script:ReleaseRepo = '[^']*'", "`$script:ReleaseRepo = '$ReleaseRepo'")
+    'Search.ps1'     = @("(?m)^\`$script:SuggestIssueUrl = '[^']*'", "`$script:SuggestIssueUrl = 'https://github.com/$ReleaseRepo/issues/new'")
+    'Paths.ps1'      = @("(?m)^\`$script:DefaultApiUrl = '[^']*'", "`$script:DefaultApiUrl = '$ServiceUrl'")
+}
 
 # Keys: the public key must be a P-256 key, and the signing key its private half.
 $publicKey = ([System.IO.File]::ReadAllText($PublicKeyPath)).Trim()
@@ -53,10 +72,11 @@ try {
     foreach ($path in ([System.IO.Directory]::GetFiles($source) | Sort-Object)) {
         $name = [System.IO.Path]::GetFileName($path)
         $text = [System.IO.File]::ReadAllText($path)
-        if ($name -eq 'Wowget.psm1') {
-            $stamped = $text -replace "(?m)^\`$script:WowgetVersion = '[^']*'", "`$script:WowgetVersion = '$Version'"
-            if ($stamped -eq $text) { throw 'Wowget.psm1 has no $script:WowgetVersion line to stamp.' }
-            $text = $stamped
+        if ($stamps.ContainsKey($name)) {
+            $pattern, $replacement = $stamps[$name]
+            # The value may already be the one in the source, so a missing line is found by matching.
+            if ($text -notmatch $pattern) { throw "$name has no line matching $pattern to stamp." }
+            $text = $text -replace $pattern, $replacement
         }
         $files["Wowget/$name"] = $text
     }
@@ -102,10 +122,14 @@ try {
     [System.IO.File]::WriteAllText("$zipPath.sha256", "$hex  $zipName`n", $utf8)
     [System.IO.File]::WriteAllBytes("$zipPath.sig", $signer.SignHash($hash, $format))
 
+    $placeholders = [ordered]@{ '@WOWGET_RELEASE_PUBLIC_KEY@' = $publicKey; '@WOWGET_RELEASE_REPO@' = $ReleaseRepo; '@WOWGET_API_URL@' = $ServiceUrl }
     foreach ($installer in 'install.ps1', 'install.sh') {
         $text = [System.IO.File]::ReadAllText([System.IO.Path]::Combine($PSScriptRoot, $installer))
-        if (-not $text.Contains('@WOWGET_RELEASE_PUBLIC_KEY@')) { throw "$installer has no @WOWGET_RELEASE_PUBLIC_KEY@ to fill in." }
-        [System.IO.File]::WriteAllText([System.IO.Path]::Combine($OutDir, $installer), $text.Replace('@WOWGET_RELEASE_PUBLIC_KEY@', $publicKey), $utf8)
+        foreach ($placeholder in $placeholders.Keys) {
+            if (-not $text.Contains($placeholder)) { throw "$installer has no $placeholder to fill in." }
+            $text = $text.Replace($placeholder, $placeholders[$placeholder])
+        }
+        [System.IO.File]::WriteAllText([System.IO.Path]::Combine($OutDir, $installer), $text, $utf8)
     }
     foreach ($uninstaller in 'uninstall.ps1', 'uninstall.sh') {
         [System.IO.File]::Copy([System.IO.Path]::Combine($PSScriptRoot, $uninstaller), [System.IO.Path]::Combine($OutDir, $uninstaller), $true)

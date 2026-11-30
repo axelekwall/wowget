@@ -36,6 +36,9 @@ permissions:
 env:
   # Pull requests build a pre-release version that is never published.
   TAG: ${{ inputs.tag || (github.event_name == 'pull_request' && 'v0.0.0-ci') || github.ref_name }}
+  # The service the release takes its registry from, announces itself to and makes the client's
+  # default: the repository variable WOWGET_DOMAIN, else upstream's.
+  SERVICE_URL: https://${{ vars.WOWGET_DOMAIN || 'wowget.axelekwall.se' }}
 
 jobs:
   build:
@@ -63,7 +66,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             cp client/tests/registry.json "$RUNNER_TEMP/registry.json"
           else
-            curl -fsS --retry 3 -o "$RUNNER_TEMP/registry.json" https://wowget.axelekwall.se/v1/registry
+            curl -fsS --retry 3 -o "$RUNNER_TEMP/registry.json" "$SERVICE_URL/v1/registry"
           fi
           jq -e '.addons | length > 0' "$RUNNER_TEMP/registry.json" > /dev/null
       - name: Make a throwaway signing key
@@ -74,12 +77,14 @@ jobs:
           echo "PUBLIC_KEY_ARGS=-PublicKeyPath $RUNNER_TEMP/public-key.txt" >> "$GITHUB_ENV"
           echo "SIGNING_KEY_ARGS=-SigningKeyPath $RUNNER_TEMP/key.pem" >> "$GITHUB_ENV"
       # A release signs with the secret, which must belong to client/release-public-key.txt; the build
-      # script refuses anything else, before any tag or release exists.
+      # script refuses anything else, before any tag or release exists. Self-update and the installers
+      # follow the releases of the repository the release is built in.
       - name: Build the release
         env:
           WOWGET_SIGNING_KEY: ${{ github.event_name != 'pull_request' && secrets.WOWGET_SIGNING_KEY || '' }}
+          RELEASE_REPO: ${{ github.repository }}
         run: |
-          "$PWSH" -NoLogo -NoProfile -File client/build-release.ps1 -Version "$TAG" -OutDir dist/client -RegistryJson "$RUNNER_TEMP/registry.json" $PUBLIC_KEY_ARGS $SIGNING_KEY_ARGS
+          "$PWSH" -NoLogo -NoProfile -File client/build-release.ps1 -Version "$TAG" -OutDir dist/client -RegistryJson "$RUNNER_TEMP/registry.json" -ReleaseRepo "$RELEASE_REPO" -ServiceUrl "$SERVICE_URL" $PUBLIC_KEY_ARGS $SIGNING_KEY_ARGS
           ls -l dist/client
       - uses: actions/upload-artifact@v7
         with:
@@ -222,7 +227,7 @@ jobs:
             runtime: $runtime[0],
             installers: { ps1: "\($base)/install.ps1", sh: "\($base)/install.sh" }
           }' > version.json
-          curl -fsS --retry 5 --retry-all-errors --retry-delay 10 -X POST https://wowget.axelekwall.se/admin/api/version \
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 10 -X POST "$SERVICE_URL/admin/api/version" \
             -H "Authorization: Bearer $WOWGET_RELEASE_KEY" \
             -H "Content-Type: application/json" \
             --data-binary @version.json

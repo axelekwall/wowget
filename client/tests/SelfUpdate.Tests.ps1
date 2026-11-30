@@ -81,8 +81,40 @@ InModuleScope Wowget {
             foreach ($installer in 'install.ps1', 'install.sh') {
                 $text = Get-Content -Raw ([System.IO.Path]::Combine($script:WgBuild, $installer))
                 $text | Should -Match ([regex]::Escape($script:WgPublicKey))
-                $text | Should -Not -Match '@WOWGET_RELEASE_PUBLIC_KEY@'
+                $text | Should -Match "'axelekwall/wowget'"
+                $text | Should -Match 'https://wowget\.axelekwall\.se\b'
+                $text | Should -Not -Match '@WOWGET_(RELEASE_PUBLIC_KEY|RELEASE_REPO|API_URL)@'
             }
+        }
+
+        It "fills in a fork's release repository and service" {
+            $out = [System.IO.Path]::Combine($script:WgBuild, 'fork')
+            $build = & ([System.Environment]::ProcessPath) -NoLogo -NoProfile -File ([System.IO.Path]::Combine($PSScriptRoot, '..', 'build-release.ps1')) -Version 9.9.9 -OutDir $out -SigningKeyPath ([System.IO.Path]::Combine($script:WgBuild, 'key.pem')) -PublicKeyPath ([System.IO.Path]::Combine($script:WgBuild, 'key.pub')) -RegistryJson ([System.IO.Path]::Combine($PSScriptRoot, 'registry.json')) -ReleaseRepo 'someone/wowget-fork' -ServiceUrl 'https://wowget.example.com/' 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "build-release.ps1 failed: $build" }
+            $archive = [System.IO.Compression.ZipFile]::OpenRead([System.IO.Path]::Combine($out, 'wowget-9.9.9.zip'))
+            try {
+                $read = { param($n) $s = [System.IO.StreamReader]::new($archive.GetEntry($n).Open()); try { $s.ReadToEnd() } finally { $s.Dispose() } }
+                (& $read 'Wowget/SelfUpdate.ps1') | Should -Match "(?m)^\`$script:ReleaseRepo = 'someone/wowget-fork'$"
+                (& $read 'Wowget/Search.ps1') | Should -Match "(?m)^\`$script:SuggestIssueUrl = 'https://github.com/someone/wowget-fork/issues/new'$"
+                (& $read 'Wowget/Paths.ps1') | Should -Match "(?m)^\`$script:DefaultApiUrl = 'https://wowget.example.com'$"
+                foreach ($entry in $archive.Entries | Where-Object FullName -Like 'Wowget/*') {
+                    (& $read $entry.FullName) | Should -Not -Match 'axelekwall'
+                }
+            } finally {
+                $archive.Dispose()
+            }
+            $sh = Get-Content -Raw ([System.IO.Path]::Combine($out, 'install.sh'))
+            $sh | Should -Match "(?m)^repo='someone/wowget-fork'$"
+            $sh | Should -Match ([regex]::Escape('api="${WOWGET_API_URL:-https://wowget.example.com}"'))
+            $ps1 = Get-Content -Raw ([System.IO.Path]::Combine($out, 'install.ps1'))
+            $ps1 | Should -Match ([regex]::Escape("`$repo = 'someone/wowget-fork'"))
+            $ps1 | Should -Match ([regex]::Escape("else { 'https://wowget.example.com' }"))
+        }
+
+        It 'refuses a release repository that is not owner/name' {
+            $build = & ([System.Environment]::ProcessPath) -NoLogo -NoProfile -File ([System.IO.Path]::Combine($PSScriptRoot, '..', 'build-release.ps1')) -Version 9.9.9 -OutDir ([System.IO.Path]::Combine($script:WgBuild, 'bad')) -SigningKeyPath ([System.IO.Path]::Combine($script:WgBuild, 'key.pem')) -RegistryJson ([System.IO.Path]::Combine($PSScriptRoot, 'registry.json')) -ReleaseRepo "o'wner/name" 2>&1
+            $LASTEXITCODE | Should -Not -Be 0
+            "$build" | Should -Match 'ReleaseRepo'
         }
     }
 
