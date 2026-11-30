@@ -56,7 +56,7 @@ wowget suggest [name...] [--print]
 `.github/ISSUE_TEMPLATE/registry-addon.yml`, labelled `registry`, with a
 required `addons` textarea and an optional `notes` textarea.
 
-Line format, shared by the CLI and the workflow (`src/core/suggest.ts`):
+Line format, read by the workflow (`service/src/registry-check/suggest.ts`):
 
 - `<source>` or `<source> <name>`; the name is the rest of the line.
 - Blank lines, lines starting with `#` and GitHub's `_No response_` are

@@ -103,9 +103,14 @@ async function main(argv: string[]): Promise<number> {
   for (const { entry, report, error } of outcomes) {
     const label = `- **${entry.name}** (\`${entry.source}\`)`;
     if (error) {
-      if (error instanceof WowgetError && error.code === "rate_limited") rateLimited = true;
-      console.log(`error    ${entry.name} (${entry.source}): ${error.message}`);
-      errors.push(`${label}: ${error.message}`);
+      let message = error.message;
+      if (error instanceof WowgetError && error.code === "rate_limited") {
+        rateLimited = true;
+        // The source's message is worded for the service; here the token is this run's.
+        if (!process.env.GITHUB_TOKEN) message += " Set GITHUB_TOKEN to raise the limit.";
+      }
+      console.log(`error    ${entry.name} (${entry.source}): ${message}`);
+      errors.push(`${label}: ${message}`);
       continue;
     }
     if (report!.mismatches.length === 0) {

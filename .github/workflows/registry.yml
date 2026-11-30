@@ -5,7 +5,11 @@ on:
     paths:
       - "registry/**"
       - "service/scripts/check-registry.ts"
+      - "service/package.json"
+      - "service/pnpm-lock.yaml"
+      - "service/src/errors.ts"
       - "service/src/flavor.ts"
+      - "service/src/http.ts"
       - "service/src/registry.ts"
       - "service/src/registry-check/**"
       - "service/src/sources/**"
