@@ -10,16 +10,16 @@ Microsoft's PowerShell 7 next to them, so there is nothing to install first and
 no executable built by this project. That is what lets it run on Windows 11
 with Smart App Control on.
 
-The specs describe each part. Current:
+The specs describe each part:
 [docs/SPEC-POWERSHELL.md](docs/SPEC-POWERSHELL.md) for the client and
-[docs/SPEC-SERVICE.md](docs/SPEC-SERVICE.md) for the wowget service. History,
-written for the earlier Bun client and still the base for behaviour the
-current specs do not change: [docs/SPEC-MVP.md](docs/SPEC-MVP.md),
-[docs/SPEC-TARGETS-WINDOWS.md](docs/SPEC-TARGETS-WINDOWS.md),
-[docs/SPEC-SEARCH.md](docs/SPEC-SEARCH.md),
-[docs/SPEC-REGISTRY-SUGGEST.md](docs/SPEC-REGISTRY-SUGGEST.md) and
-[docs/SPEC-TUI.md](docs/SPEC-TUI.md). [docs/PLAN.md](docs/PLAN.md) is the
-original plan and the decisions behind it.
+[docs/SPEC-SERVICE.md](docs/SPEC-SERVICE.md) for the wowget service. They
+build on older specs, trimmed to the rules that still apply:
+[docs/SPEC-MVP.md](docs/SPEC-MVP.md) (flavors, zips, installs and sources),
+[docs/SPEC-TARGETS-WINDOWS.md](docs/SPEC-TARGETS-WINDOWS.md) (targets),
+[docs/SPEC-SEARCH.md](docs/SPEC-SEARCH.md) (search and the registry) and
+[docs/SPEC-REGISTRY-SUGGEST.md](docs/SPEC-REGISTRY-SUGGEST.md) (suggestions).
+[docs/PLAN.md](docs/PLAN.md) holds the product decisions, the reasons behind
+them and what is next.
 
 ## Install
 

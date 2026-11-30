@@ -13,10 +13,11 @@ Don't load these into every prompt; read the one for the area you change.
 
 - `README.md`: what users see: commands, manifest format, install.
 - `docs/PLAN.md`: the roadmap, the product decisions and the reasons behind them.
-- `docs/SPEC-POWERSHELL.md` (the client) and `docs/SPEC-SERVICE.md` (the service). Where they
-  disagree with the older specs (MVP, targets and Windows, search, registry suggestions, TUI),
-  which describe the Bun client, they win. A change follows the spec of the area it touches.
-  A change in behaviour updates that spec in the same pull request.
+- `docs/SPEC-POWERSHELL.md` (the client) and `docs/SPEC-SERVICE.md` (the service). They build
+  on older specs written for the Bun client and trimmed to the rules that still apply
+  (`SPEC-MVP.md`, `SPEC-TARGETS-WINDOWS.md`, `SPEC-SEARCH.md`, `SPEC-REGISTRY-SUGGEST.md`);
+  where they disagree, the two new specs win. A change follows the spec of the area it
+  touches. A change in behaviour updates that spec in the same pull request.
 
 ## Commands
 
