@@ -19,16 +19,13 @@ export default defineConfig({
     : [cloudflare()],
   run: {
     tasks: {
-      // The Worker imports src/generated/registry.ts, so every command that reads the source
-      // generates it first. Nothing is cached: the registry lives outside this workspace, where
-      // Vite Task cannot track it, and the other tasks are what CI must actually run.
-      registry: { command: "node scripts/build-registry.ts", cache: false },
-      check: { command: "vp check", dependsOn: ["registry"], cache: false },
-      test: { command: "vp test run", dependsOn: ["registry"], cache: false },
+      // Nothing is cached: these are what CI must actually run.
+      check: { command: "vp check", cache: false },
+      test: { command: "vp test run", cache: false },
       // cf build and cf deploy run `vp build` themselves; deploy always uploads a fresh build.
-      build: { command: "cf build", dependsOn: ["registry"], cache: false },
-      dev: { command: "cf dev", dependsOn: ["registry"], cache: false },
-      deploy: { command: "cf deploy", dependsOn: ["registry"], cache: false },
+      build: { command: "cf build", cache: false },
+      dev: { command: "cf dev", cache: false },
+      deploy: { command: "cf deploy", cache: false },
       // Deploys the build deploy:check checked, so CI uploads exactly what it tested.
       "deploy:prebuilt": { command: "cf deploy --prebuilt --mode production", cache: false },
       "deploy:check": {
@@ -39,9 +36,6 @@ export default defineConfig({
       "migrate:local": { command: "node scripts/migrate.ts --local", cache: false },
       "migrate:remote": { command: "node scripts/migrate.ts --remote", cache: false },
       "catalogue:import": { command: "node scripts/import-catalogue.ts", cache: false },
-      // Arguments after the task name are passed on, e.g. `vp run registry:check --only Questie`.
-      "registry:check": { command: "node scripts/check-registry.ts", cache: false },
-      "registry:suggest": { command: "node scripts/suggest-registry.ts", cache: false },
     },
   },
   test: {
@@ -50,10 +44,10 @@ export default defineConfig({
   },
   fmt: {
     printWidth: 120,
-    ignorePatterns: ["src/generated/**", "test/fixtures/**"],
+    ignorePatterns: ["test/fixtures/**"],
   },
   lint: {
-    ignorePatterns: ["src/generated/**", ".cloudflare/**"],
+    ignorePatterns: [".cloudflare/**"],
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     options: { typeAware: true, typeCheck: true },

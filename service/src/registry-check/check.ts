@@ -1,28 +1,13 @@
-import { parse } from "smol-toml";
 import { WowgetError } from "../errors.ts";
 import { FLAVORS, type Flavor } from "../flavor.ts";
 import type { FetchFn, Http } from "../http.ts";
-import { normaliseName, parseRegistry, type ParsedRegistry, type RegistryEntry } from "../registry.ts";
+import type { RegistryEntry } from "../registry.ts";
 import { githubSource } from "../sources/github.ts";
 import { parseSource } from "../sources/parse.ts";
 import type { Resolved, Source } from "../sources/types.ts";
 import { wowiSource } from "../sources/wowi.ts";
 import { extractAddons, folderSupportsFlavor, type AddonFolder } from "./addons.ts";
 import { downloadZip } from "./download.ts";
-
-/** Parses registry/addons.toml text and validates it (see parseRegistry). */
-export function parseRegistryText(text: string, options: { strict?: boolean } = {}): ParsedRegistry {
-  let data: unknown;
-  try {
-    data = parse(text);
-  } catch (err) {
-    throw new WowgetError(
-      "source",
-      `The addon registry is not valid TOML: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  return parseRegistry(data, options);
-}
 
 export interface FlavorResult {
   flavor: Flavor;
@@ -134,17 +119,6 @@ export function disabledReason(report: EntryReport, date: string): string {
   return `installs on no flavor (checked ${date})${reason ? `: ${reason.length > 160 ? `${reason.slice(0, 159)}…` : reason}` : ""}`;
 }
 
-/**
- * Names of the entries in `entries` that the registry in `baseText` has with the same name,
- * source, flavors, folders and disabled reason, i.e. whose check result a change did not touch.
- */
-export function unchangedEntries(entries: RegistryEntry[], baseText: string): Set<string> {
-  const key = (e: RegistryEntry) =>
-    JSON.stringify([e.source, [...e.flavors].sort(), e.folders.map((f) => f.toLowerCase()).sort(), e.disabled ?? null]);
-  const base = new Map(parseRegistryText(baseText).entries.map((e) => [normaliseName(e.name), key(e)]));
-  return new Set(entries.filter((e) => base.get(normaliseName(e.name)) === key(e)).map((e) => e.name));
-}
-
 /** Runs `fn` over `items` with at most `limit` calls in flight, keeping the input order. */
 export async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = Array.from({ length: items.length });
@@ -157,52 +131,4 @@ export async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) 
   });
   await Promise.all(workers);
   return out;
-}
-
-export const tomlList = (values: string[]) => `[${values.map((v) => JSON.stringify(v)).join(", ")}]`;
-
-export interface EntryChange {
-  flavors?: string[];
-  folders?: string[];
-  /** A reason sets the `disabled` line; null removes it. */
-  disabled?: string | null;
-}
-
-/**
- * Replaces the `flavors` and `folders` lines of the `[[addon]]` block named `name` and sets or
- * removes its `disabled` line, leaving every other line as it is. Each key must be on one line,
- * as the registry writes them.
- */
-export function rewriteEntry(text: string, name: string, change: EntryChange): string {
-  const lines = text.split("\n");
-  const nameLine = lines.findIndex((l) => l.trim() === `name = ${JSON.stringify(name)}`);
-  if (nameLine === -1) throw new Error(`no [[addon]] with name = ${JSON.stringify(name)}`);
-  let start = nameLine;
-  while (start > 0 && lines[start]!.trim() !== "[[addon]]") start--;
-  let end = nameLine + 1;
-  while (end < lines.length && lines[end]!.trim() !== "[[addon]]") end++;
-  const lineOf = (key: string) =>
-    lines.findIndex((l, n) => n >= start && n < end && new RegExp(`^${key}\\s*=`).test(l.trim()));
-  for (const [key, values] of [
-    ["flavors", change.flavors],
-    ["folders", change.folders],
-  ] as const) {
-    if (!values) continue;
-    const i = lineOf(key);
-    if (i === -1 || !/\]\s*(#.*)?$/.test(lines[i]!)) throw new Error(`${name}: ${key} is not a one-line array`);
-    lines[i] = `${key} = ${tomlList(values)}`;
-  }
-  if (change.disabled !== undefined) {
-    const i = lineOf("disabled");
-    if (change.disabled === null) {
-      if (i !== -1) lines.splice(i, 1);
-    } else if (i !== -1) {
-      lines[i] = `disabled = ${JSON.stringify(change.disabled)}`;
-    } else {
-      const folders = lineOf("folders");
-      if (folders === -1) throw new Error(`${name}: no folders line to put disabled after`);
-      lines.splice(folders + 1, 0, `disabled = ${JSON.stringify(change.disabled)}`);
-    }
-  }
-  return lines.join("\n");
 }

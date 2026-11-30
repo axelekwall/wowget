@@ -313,7 +313,10 @@ flow of SPEC-SEARCH.md and SPEC-REGISTRY-SUGGEST.md. Details in
   releases. (Decided 2026-11-29: Paid lifts the 10 ms CPU limit that made
   GitHub Actions the alternative for heavy jobs.)
 - **Release order.** Ship the account-free CLI with public search and
-  resolution before the dashboard and device sync.
+  resolution before the dashboard and device sync. Before 1.0 the registry
+  moves into D1 with a private admin interface and scheduled checks; the
+  suggestion queue and the public web catalogue follow 1.0 (decided
+  2026-11-30, SPEC-SERVICE.md "Phases").
 - **Signed releases.** The project signs each release zip with its own ECDSA
   key, and clients verify it before updating. This is not Authenticode and
   does not involve Windows; it stops the service, or a tampered download, from

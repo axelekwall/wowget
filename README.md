@@ -217,8 +217,8 @@ repository name, and `add url:...` to the file name without `.zip`.
 `search` asks the wowget service, which searches three places, and prints
 source strings that `add` accepts:
 
-- the **addon registry**, a checked list of over 100 well-known addons kept in
-  [registry/addons.toml](registry/addons.toml);
+- the **addon registry**, a checked list of over 100 well-known addons the
+  service keeps;
 - the **WoWInterface catalogue**, which the service refreshes daily;
 - **GitHub** repositories tagged `wow-addon`, only with `--github`.
 
@@ -244,11 +244,10 @@ that copy, or the snapshot that ships in each release, and says so.
 
 `wowget suggest` lists the addons in your manifest that the registry does not
 have and opens a prefilled GitHub issue that proposes them (`--print` only
-prints its URL). Submitting it needs a GitHub account and nothing else: a
-workflow checks every suggested source on each flavor, the same way the
-registry check does, and opens a pull request with the ones that install. The
-issue can also be filled in by hand, one `<source> [name]` per line. See
-[docs/SPEC-REGISTRY-SUGGEST.md](docs/SPEC-REGISTRY-SUGGEST.md).
+prints its URL). Submitting it needs a GitHub account and nothing else: the
+maintainer checks every suggested source on each flavor and adds the ones that
+install. The issue can also be filled in by hand, one `<source> [name]` per
+line.
 
 ### Targets
 

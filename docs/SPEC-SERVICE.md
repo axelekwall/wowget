@@ -87,10 +87,9 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 ## Stack
 
-- Node 26 and pnpm in `service/`, a pnpm project of its own. The registry check and the
-  suggestion check (`scripts/check-registry.ts`, `scripts/suggest-registry.ts`) live here too
-  and reuse the service's sources; their zip and TOC inspection in `src/registry-check/` runs
-  in memory, so the scheduled checks of phase 3 can run it in a Workflow.
+- Node 26 and pnpm in `service/`, a pnpm project of its own. The registry check in
+  `src/registry-check/` reuses the service's sources and inspects zips and TOC files in
+  memory, so the scheduled checks of phase 3a run it in a Workflow.
 - Vite+ (`vp`) is the service toolchain, configured in `service/vite.config.ts`: `vp check`
   checks formatting (Oxfmt), lints (Oxlint, type-aware) and type checks, `vp test` runs
   Vitest. The `vp run` tasks (`check`, `test`, `build`, `dev`, `deploy`) generate the
@@ -107,8 +106,9 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 - Tests are Vitest inside the Workers runtime through `@cloudflare/vitest-plugin` (the
   renamed `@cloudflare/vitest-pool-workers`), against local D1 with the migrations applied.
   The source code takes an injected `fetch`, so tests never reach the network.
-- `/v1/registry` is generated at build time: `scripts/build-registry.ts` validates
-  `registry/addons.toml` strictly (with `smol-toml`) and writes a module the Worker imports.
+- `/v1/registry` and search read the registry from D1 (`registry_addons`,
+  `registry_meta`). Migration `0003_registry_import.sql` imported it once from the former
+  `registry/addons.toml`.
 - Catalogue search uses an FTS5 table with the trigram tokenizer over a normalised
   name-and-folders column, so `LIKE '%word%'` uses the index for words of three or more
   characters. Ranking runs in the Worker on the matching rows.
@@ -124,11 +124,8 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 ### Deviations in phases 0 to 2
 
-- **Registry `version`** is the first 16 hex digits of a SHA-256 of the registry content,
-  not an increasing integer, and `updatedAt` is `null`. A counter needs stored state, which
-  arrives with the D1 registry in phase 3. The `ETag` is the same hash.
 - **`/v1/version`** reads its body from a one-row D1 table (`app_version`), since the admin
-  API that writes it is phase 3. Until a row exists it answers `404 not_found`.
+  API that writes it is phase 3a. Until a row exists it answers `404 not_found`.
 - **Resolve results** also carry `defaultName` (the WoWInterface name `add` uses when none is
   given) and `note` (why an older release was chosen), both `null` when absent. Item error
   codes are `bad_request`, `source`, `flavor`, `upstream` and `internal`.
@@ -210,11 +207,11 @@ and the admin page only.
 }
 ```
 
-- Same fields and meaning as `registry/addons.toml` in SPEC-SEARCH.md.
+- Same fields and meaning as the registry entries in SPEC-SEARCH.md.
   `version` increases on every change.
 - `ETag` from `version`; `If-None-Match` answers 304.
-- The release workflow saves this response as `registry.json` in the release
-  zip, the client's offline fallback.
+- The release workflow fetches this response and saves it as `registry.json`
+  in the release zip, the client's offline fallback.
 
 ### `POST /v1/resolve`
 
@@ -412,9 +409,11 @@ addressable. A shared cross-device profile is outside the first version.
 
 ## Registry and suggestions
 
-From phase 3 the registry lives in D1. `registry/addons.toml` is removed from
-the repository then, after one import. Until phase 3 the file stays the source
-of truth (see "Phases").
+From phase 3a the registry lives in D1. `registry/addons.toml` is removed from
+the repository then, after one import. Until then the file stays the source
+of truth (see "Phases"). Registry changes are recorded only in the private
+audit table; a public change history is left for phase 3b, with the public
+web catalogue.
 
 Tables (sketch):
 
@@ -431,6 +430,10 @@ CREATE TABLE suggestions (
   check_result TEXT, created_at TEXT NOT NULL, decided_at TEXT
 );
 CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- version, updated_at
+CREATE TABLE audit (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL,
+  action TEXT NOT NULL, entry TEXT, detail TEXT
+);
 ```
 
 - **Checks** (`flavors`, `folders`, `disabled`): a scheduled Workflow starts
@@ -484,8 +487,7 @@ CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- versi
   Worker and its server-rendered public catalogue, account dashboard and
   admin pages.
 - Path filters: the client release workflow runs on changes under `client/`;
-  `service-ci.yml` deploys `service/` on pushes to `main` that change it or
-  `registry/addons.toml`, with a Cloudflare API token from a GitHub secret. Commit types
+  `service-ci.yml` deploys `service/` on pushes to `main` that change it, with a Cloudflare API token from a GitHub secret. Commit types
   stay as AGENTS.md describes; a service-only change uses `feat(service)` or
   `fix(service)` and does not cut a client release (the release workflow
   checks the paths).
@@ -548,9 +550,9 @@ CREATE TABLE registry_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- versi
    requests on cold batches, including older flavor-compatible builds
    and pinned releases.
 1. Public `/v1/resolve`, `/v1/version` and the release cache. `/v1/registry`
-   serves a JSON registry built from `registry/addons.toml` at deploy time,
-   so the existing registry check, daily update and suggestion workflows keep
-   working unchanged.
+   served a JSON registry built from `registry/addons.toml` at deploy time,
+   so the GitHub registry check, daily update and suggestion workflows kept
+   working until phase 3a.
 2. Public `/v1/search` over the registry and the WoWInterface catalogue. The
    catalogue import runs as a scheduled Workflow.
 
@@ -558,10 +560,21 @@ Phases 0 to 2 are the service side of the vertical slice (see
 SPEC-POWERSHELL.md, "Phases"): no accounts, admin interface, suggestion
 queue or web pages yet.
 
-3. Move the registry into D1 and add the private admin interface, the
-   suggestion queue, the public web catalogue and scheduled verification
-   as Workflows. Retire the legacy registry and
-   suggestion workflows.
+3. Phase 3 is split around the 1.0 release (decided 2026-11-30):
+   - **3a, before 1.0.** Move the registry into D1 with one import and
+     remove `registry/addons.toml`. Add the private admin interface with
+     the Registry pages, the audit table and `/admin/api/version`, which the
+     release workflow calls so `/v1/version` answers. Run the registry checks
+     as a scheduled Workflow, with their results on the admin pages. The
+     GitHub registry check, daily update and suggestion workflows retire
+     with the TOML file; until the suggestion queue exists, suggestion
+     issues are added by hand in the admin pages. The registry is edited
+     only in the admin pages; there is no separate admin JSON API beyond
+     `/admin/api/version`.
+   - **3b, after 1.0.** The suggestion queue (`POST /v1/suggestions`, its
+     check Workflow and admin page); the
+     Service page; the public web catalogue, and with it the option of a
+     public registry change history.
 4. Prototype Better Auth signup, sessions and device approval on
    Workers with D1. Then add the optional dashboard and sync for
    independent devices. Add discovery with a separate opt-out and batch

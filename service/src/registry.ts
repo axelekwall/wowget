@@ -1,7 +1,7 @@
 import { FLAVORS, isFlavor, type Flavor } from "./flavor.ts";
 import { parseSource } from "./sources/parse.ts";
 
-/** One curated addon in `registry/addons.toml`. */
+/** One curated addon of the registry. */
 export interface RegistryEntry {
   name: string;
   source: string;
@@ -109,8 +109,8 @@ function parseEntry(raw: unknown, strict: boolean): RegistryEntry | string[] {
 }
 
 /**
- * Validates a parsed registry file (the TOML document as data). Strict mode reports every
- * problem; otherwise invalid entries are dropped and unknown keys ignored.
+ * Validates registry data shaped as `{ addon: [ ... ] }`. Strict mode reports every problem;
+ * otherwise invalid entries are dropped and unknown keys ignored.
  */
 export function parseRegistry(data: unknown, options: { strict?: boolean } = {}): ParsedRegistry {
   const strict = options.strict ?? false;
@@ -146,9 +146,9 @@ export function parseRegistry(data: unknown, options: { strict?: boolean } = {})
   return { entries, problems };
 }
 
-/** The JSON `/v1/registry` serves; fields as in registry/addons.toml, absent ones as null or []. */
+/** The JSON `/v1/registry` serves; absent fields as null or []. */
 export interface RegistryDocument {
-  version: string;
+  version: number;
   updatedAt: string | null;
   addons: {
     name: string;
@@ -161,11 +161,51 @@ export interface RegistryDocument {
   }[];
 }
 
-export function registryDocument(entries: RegistryEntry[], version: string): RegistryDocument {
+/** The registry as D1 holds it: entries in rank order, and its version. */
+export interface Registry {
+  version: number;
+  updatedAt: string | null;
+  entries: RegistryEntry[];
+}
+
+interface RegistryRow {
+  name: string;
+  source: string;
+  aliases: string;
+  flavors: string;
+  folders: string;
+  description: string | null;
+  disabled: string | null;
+}
+
+export async function loadRegistry(db: D1Database): Promise<Registry> {
+  const [rows, meta] = await db.batch([
+    db.prepare(
+      "SELECT name, source, aliases, flavors, folders, description, disabled FROM registry_addons ORDER BY rank, id",
+    ),
+    db.prepare("SELECT key, value FROM registry_meta WHERE key IN ('version', 'updated_at')"),
+  ]);
+  const values = new Map((meta!.results as { key: string; value: string }[]).map((r) => [r.key, r.value]));
+  const entries = (rows!.results as RegistryRow[]).map((r) => {
+    const entry: RegistryEntry = {
+      name: r.name,
+      source: r.source,
+      flavors: JSON.parse(r.flavors) as Flavor[],
+      folders: JSON.parse(r.folders) as string[],
+      aliases: JSON.parse(r.aliases) as string[],
+    };
+    if (r.description) entry.description = r.description;
+    if (r.disabled !== null) entry.disabled = r.disabled;
+    return entry;
+  });
+  return { version: Number(values.get("version") ?? 0), updatedAt: values.get("updated_at") ?? null, entries };
+}
+
+export function registryDocument(registry: Registry): RegistryDocument {
   return {
-    version,
-    updatedAt: null,
-    addons: entries.map((e) => ({
+    version: registry.version,
+    updatedAt: registry.updatedAt,
+    addons: registry.entries.map((e) => ({
       name: e.name,
       aliases: e.aliases,
       source: e.source,
@@ -177,18 +217,7 @@ export function registryDocument(entries: RegistryEntry[], version: string): Reg
   };
 }
 
-/** Reads entries back from a registry document. */
-export function documentEntries(doc: RegistryDocument): RegistryEntry[] {
-  return doc.addons.map((a) => {
-    const entry: RegistryEntry = {
-      name: a.name,
-      source: a.source,
-      flavors: a.flavors,
-      folders: a.folders,
-      aliases: a.aliases,
-    };
-    if (a.description) entry.description = a.description;
-    if (a.disabled) entry.disabled = a.disabled;
-    return entry;
-  });
+/** The ETag of a registry version. */
+export function registryEtag(version: number): string {
+  return `"${version}"`;
 }

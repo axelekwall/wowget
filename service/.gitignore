@@ -1,5 +1,4 @@
 node_modules/
 .cloudflare/
 .dev.vars
-src/generated/
 .vitest/

@@ -210,9 +210,6 @@ importers:
       cf:
         specifier: 1.0.0-rc.6
         version: 1.0.0-rc.6(@types/node@26.6.4)
-      smol-toml:
-        specifier: 1.9.1
-        version: 1.9.1
       vite-plus:
         specifier: 'catalog:'
         version: 1.8.0(@types/node@26.6.4)(@vitest/ui@5.1.1)(esbuild@0.28.2)(typescript@7.0.2)
@@ -1655,10 +1652,6 @@ packages:
     resolution: {integrity: sha512-2wcC/oGxHis/BoHkkPwldgiPSYcpZK3JU28WoMVv55yHJgcZ8rlXvuG9iZggz+sU1d4bRgIGASwyWqjxu3FM0g==}
     engines: {node: '>=18'}
 
-  smol-toml@1.9.1:
-    resolution: {integrity: sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==}
-    engines: {node: '>= 18'}
-
   source-map-js@1.2.4:
     resolution: {integrity: sha512-J7ZjMvHd9O1fcT/5V09QWaaSl2BbWx3F6O08spde82Namf9UB0GxRVIPiNbVsdKkoizHiSpTodo3vp2bAy91MA==}
     engines: {node: '>=6.0.0'}
@@ -2860,8 +2853,6 @@ snapshots:
       '@polka/url': 1.0.0-next.29
       mrmime: 2.0.1
       totalist: 3.0.1
-
-  smol-toml@1.9.1: {}
 
   source-map-js@1.2.4: {}
 

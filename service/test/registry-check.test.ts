@@ -1,61 +1,38 @@
 import { zipSync } from "fflate";
 import { describe, expect, test } from "vite-plus/test";
 import { CachedHttp } from "../src/http.ts";
-import { normaliseName } from "../src/registry.ts";
+import { normaliseName, parseRegistry } from "../src/registry.ts";
 import { extractAddons, folderSupportsFlavor } from "../src/registry-check/addons.ts";
-import {
-  checkEntry,
-  disabledReason,
-  parseRegistryText,
-  rewriteEntry,
-  unchangedEntries,
-} from "../src/registry-check/check.ts";
+import { checkEntry, disabledReason } from "../src/registry-check/check.ts";
 import { downloadZip, md5Hex } from "../src/registry-check/download.ts";
 import { fakeFetch, json } from "./helpers/fetch.ts";
 
 const text = (s: string) => new TextEncoder().encode(s);
 
-const QUESTIE = `
-[[addon]]
-name = "Questie"
-source = "github:Questie/Questie"
-flavors = ["classic", "forever"]
-folders = ["Questie"]
-`;
+const QUESTIE = {
+  name: "Questie",
+  source: "github:Questie/Questie",
+  flavors: ["classic", "forever"],
+  folders: ["Questie"],
+};
 
-describe("parseRegistryText", () => {
+describe("parseRegistry", () => {
   test("reads an entry and defaults aliases to empty", () => {
-    expect(parseRegistryText(QUESTIE, { strict: true })).toEqual({
-      entries: [
-        {
-          name: "Questie",
-          source: "github:Questie/Questie",
-          flavors: ["classic", "forever"],
-          folders: ["Questie"],
-          aliases: [],
-        },
-      ],
+    expect(parseRegistry({ addon: [QUESTIE] }, { strict: true })).toEqual({
+      entries: [{ ...QUESTIE, aliases: [] }],
       problems: [],
     });
   });
 
   test("strict mode reports unknown keys and invalid entries; lenient mode drops them", () => {
-    const registry = `${QUESTIE}
-category = "quests"
-
-[[addon]]
-name = "Direct"
-source = "url:https://example.com/Direct.zip"
-flavors = ["classic"]
-folders = ["Direct"]
-
-[[addon]]
-name = "NoFlavors"
-source = "wowi:1"
-flavors = ["vanilla"]
-folders = []
-`;
-    const strict = parseRegistryText(registry, { strict: true });
+    const registry = {
+      addon: [
+        { ...QUESTIE, category: "quests" },
+        { name: "Direct", source: "url:https://example.com/Direct.zip", flavors: ["classic"], folders: ["Direct"] },
+        { name: "NoFlavors", source: "wowi:1", flavors: ["vanilla"], folders: [] },
+      ],
+    };
+    const strict = parseRegistry(registry, { strict: true });
     expect(strict.problems).toEqual([
       'addon #1 (Questie): unknown key "category"',
       "addon #2 (Direct): url: sources are not allowed in the registry",
@@ -63,41 +40,31 @@ folders = []
       "addon #3 (NoFlavors): folders must be a non-empty array of folder names",
     ]);
     expect(strict.entries).toEqual([]);
-    expect(parseRegistryText(registry).entries.map((e) => e.name)).toEqual(["Questie"]);
+    expect(parseRegistry(registry).entries.map((e) => e.name)).toEqual(["Questie"]);
   });
 
   test("names and aliases share one namespace after normalisation", () => {
-    const registry = `
-[[addon]]
-name = "Raider.IO"
-source = "github:RaiderIO/raiderio-addon"
-flavors = ["mainline"]
-folders = ["RaiderIO"]
-
-[[addon]]
-name = "Other"
-aliases = ["raider io"]
-source = "wowi:2"
-flavors = ["mainline"]
-folders = ["Other"]
-`;
-    const { entries, problems } = parseRegistryText(registry, { strict: true });
+    const { entries, problems } = parseRegistry(
+      {
+        addon: [
+          { name: "Raider.IO", source: "github:RaiderIO/raiderio-addon", flavors: ["mainline"], folders: ["RaiderIO"] },
+          { name: "Other", aliases: ["raider io"], source: "wowi:2", flavors: ["mainline"], folders: ["Other"] },
+        ],
+      },
+      { strict: true },
+    );
     expect(problems).toEqual(['addon #2 (Other): "raiderio" is already used by Raider.IO']);
     expect(entries.map((e) => e.name)).toEqual(["Raider.IO"]);
     expect(normaliseName("Prat-3.0")).toBe("prat30");
   });
 
   test("reads a disabled reason and rejects an empty one", () => {
-    const disabled = QUESTIE.replace('folders = ["Questie"]', 'folders = ["Questie"]\ndisabled = "gone"');
-    expect(parseRegistryText(disabled, { strict: true }).entries[0]!.disabled).toBe("gone");
-    const empty = QUESTIE.replace('folders = ["Questie"]', 'folders = ["Questie"]\ndisabled = ""');
-    expect(parseRegistryText(empty, { strict: true }).problems).toEqual([
+    expect(parseRegistry({ addon: [{ ...QUESTIE, disabled: "gone" }] }, { strict: true }).entries[0]!.disabled).toBe(
+      "gone",
+    );
+    expect(parseRegistry({ addon: [{ ...QUESTIE, disabled: "" }] }, { strict: true }).problems).toEqual([
       "addon #1 (Questie): disabled must be a non-empty one-line string",
     ]);
-  });
-
-  test("invalid TOML is a source error", () => {
-    expect(() => parseRegistryText("[[addon]\n")).toThrow("not valid TOML");
   });
 });
 
@@ -281,79 +248,5 @@ describe("checkEntry", () => {
     );
     expect(report.supported).toEqual([]);
     expect(report.results[0]!.reason).toContain("no addon folder");
-  });
-});
-
-describe("unchangedEntries", () => {
-  test("an entry is unchanged when the base has the same check inputs under its name", () => {
-    const base = `${QUESTIE}
-[[addon]]
-name = "Foo"
-source = "wowi:42"
-flavors = ["classic"]
-folders = ["Foo"]
-`;
-    const head = `${QUESTIE.replace('flavors = ["classic", "forever"]', 'flavors = ["forever", "classic"]')}
-aliases = ["quest helper"]
-
-[[addon]]
-name = "Foo"
-source = "wowi:42"
-flavors = ["classic", "mainline"]
-folders = ["Foo"]
-
-[[addon]]
-name = "New"
-source = "wowi:43"
-flavors = ["classic"]
-folders = ["New"]
-`;
-    // Questie only reordered flavors and gained an alias; Foo changed flavors; New is new.
-    expect(unchangedEntries(parseRegistryText(head, { strict: true }).entries, base)).toEqual(new Set(["Questie"]));
-  });
-});
-
-describe("rewriteEntry", () => {
-  const registry = `# header
-[[addon]]
-name = "A"
-source = "wowi:1"
-flavors = ["classic"]
-folders = ["A"]
-
-# B keeps its comment
-[[addon]]
-name = "B"
-aliases = ["bee"]
-source = "wowi:2"
-flavors = ["classic"] # was retail too
-folders = ["B"]
-`;
-
-  test("replaces only the named entry's flavors and folders", () => {
-    const out = rewriteEntry(registry, "B", { flavors: ["forever", "classic"], folders: ["B", "B_Options"] });
-    expect(out).toBe(
-      registry
-        .replace('flavors = ["classic"] # was retail too', 'flavors = ["forever", "classic"]')
-        .replace('folders = ["B"]', 'folders = ["B", "B_Options"]'),
-    );
-    expect(parseRegistryText(out, { strict: true }).problems).toEqual([]);
-  });
-
-  test("sets, replaces and removes the disabled line", () => {
-    const off = rewriteEntry(registry, "A", { disabled: "installs on no flavor" });
-    expect(off).toBe(registry.replace('folders = ["A"]', 'folders = ["A"]\ndisabled = "installs on no flavor"'));
-    expect(parseRegistryText(off, { strict: true }).entries[0]!.disabled).toBe("installs on no flavor");
-    const again = rewriteEntry(off, "A", { disabled: "still nothing" });
-    expect(again).toBe(registry.replace('folders = ["A"]', 'folders = ["A"]\ndisabled = "still nothing"'));
-    expect(rewriteEntry(again, "A", { flavors: ["classic", "bcc"], folders: ["A"], disabled: null })).toBe(
-      registry.replace('flavors = ["classic"]\nfolders = ["A"]', 'flavors = ["classic", "bcc"]\nfolders = ["A"]'),
-    );
-  });
-
-  test("refuses unknown names and multi-line arrays", () => {
-    expect(() => rewriteEntry(registry, "C", { flavors: ["classic"], folders: ["C"] })).toThrow("no [[addon]]");
-    const multi = registry.replace('folders = ["A"]', 'folders = [\n  "A",\n]');
-    expect(() => rewriteEntry(multi, "A", { flavors: ["classic"], folders: ["A"] })).toThrow("not a one-line array");
   });
 });
