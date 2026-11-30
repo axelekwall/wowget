@@ -6,6 +6,12 @@ import { recordCheck } from "../src/registry-check/record.ts";
 
 const NOW = new Date("2026-12-01T06:00:00Z");
 
+async function seen(name: string) {
+  return (await env.DB.prepare("SELECT updated_at FROM registry_addons WHERE name = ?").bind(name).first<{
+    updated_at: string;
+  }>())!.updated_at;
+}
+
 async function entry(name: string) {
   return (await env.DB.prepare("SELECT * FROM registry_addons WHERE name = ?").bind(name).first<{
     id: number;
@@ -13,6 +19,7 @@ async function entry(name: string) {
     folders: string;
     disabled: string | null;
     checked_at: string | null;
+    updated_at: string;
   }>())!;
 }
 const version = async () =>
@@ -36,7 +43,9 @@ describe("recordCheck", () => {
   test("marks a matching entry checked and changes nothing else", async () => {
     const { id } = await entry("Questie");
     const before = await version();
-    expect(await recordCheck(env.DB, id, { report: report("Questie", [], [], []) }, NOW)).toBe("ok");
+    expect(
+      await recordCheck(env.DB, id, { report: report("Questie", [], [], []), seen: await seen("Questie") }, NOW),
+    ).toBe("ok");
     expect((await entry("Questie")).checked_at).toBe(NOW.toISOString());
     expect(await version()).toBe(before);
     expect(await check(id)).toEqual({ outcome: "ok", detail: null });
@@ -46,7 +55,7 @@ describe("recordCheck", () => {
     const { id } = await entry("Questie");
     const before = await version();
     const found = report("Questie", ["classic"], ["Questie"], ["installs on classic only"]);
-    expect(await recordCheck(env.DB, id, { report: found }, NOW)).toBe("updated");
+    expect(await recordCheck(env.DB, id, { report: found, seen: await seen("Questie") }, NOW)).toBe("updated");
     const after = await entry("Questie");
     expect(JSON.parse(after.flavors)).toEqual(["classic"]);
     expect(JSON.parse(after.folders)).toEqual(["Questie"]);
@@ -64,11 +73,25 @@ describe("recordCheck", () => {
       folders: [],
       mismatches: ["installs on no flavor"],
     };
-    expect(await recordCheck(env.DB, id, { report: none }, NOW)).toBe("disabled");
+    expect(await recordCheck(env.DB, id, { report: none, seen: await seen("Questie") }, NOW)).toBe("failing");
+    expect((await entry("Questie")).disabled).toBeNull();
+    expect(await recordCheck(env.DB, id, { report: none, seen: await seen("Questie") }, NOW)).toBe("disabled");
     expect((await entry("Questie")).disabled).toBe("installs on no flavor (checked 2026-12-01): no release");
     const back = report("Questie", ["classic"], ["Questie"], ["is disabled, but installs on classic"]);
-    expect(await recordCheck(env.DB, id, { report: back }, NOW)).toBe("enabled");
+    expect(await recordCheck(env.DB, id, { report: back, seen: await seen("Questie") }, NOW)).toBe("enabled");
     expect((await entry("Questie")).disabled).toBeNull();
+  });
+
+  test("leaves an entry disabled by hand, and one edited during the check, alone", async () => {
+    const { id } = await entry("Questie");
+    await env.DB.prepare("UPDATE registry_addons SET disabled = 'malware', updated_at = 'x' WHERE id = ?")
+      .bind(id)
+      .run();
+    const installs = report("Questie", ["classic"], ["Questie"], ["is disabled, but installs on classic"]);
+    expect(await recordCheck(env.DB, id, { report: installs, seen: "x" }, NOW)).toBe("ok");
+    expect((await entry("Questie")).disabled).toBe("malware");
+    expect(await recordCheck(env.DB, id, { report: installs, seen: "older" }, NOW)).toBe("stale");
+    expect((await entry("Questie")).disabled).toBe("malware");
   });
 
   test("leaves the entry as it was after a failed check", async () => {
@@ -90,7 +113,10 @@ test("the Workflow records each entry's check and an error for a check that keep
   await using instance = await introspectWorkflowInstance(env.REGISTRY_CHECK, id);
   await instance.modify(async (m) => {
     await m.disableRetryDelays();
-    await m.mockStepResult({ name: `check ${questie.id}` }, { report: report("Questie", [], [], []) });
+    await m.mockStepResult(
+      { name: `check ${questie.id}` },
+      { report: report("Questie", [], [], []), seen: questie.updated_at },
+    );
     await m.mockStepError({ name: `check ${others.id}` }, new Error("upstream down"));
   });
   await env.REGISTRY_CHECK.create({ id, params: { entryIds: [questie.id, others.id] } });

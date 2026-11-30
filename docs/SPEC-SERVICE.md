@@ -443,9 +443,12 @@ CREATE TABLE audit (
   Re-check action starts an instance for one entry. A step that fails
   (an upstream or rate-limit error, not a source that does not install)
   retries, and after its retries the entry keeps its last verified values.
-  An entry that installs gets the flavors and folders found, and a disabled
-  one is enabled again; an entry that installs on no flavor is disabled with
-  the date and first reason. A change bumps the registry version and writes
+  An entry that installs gets the flavors and folders found, and one the
+  check disabled is enabled again; an entry that installs on no flavor in two
+  checks in a row is disabled with the date and first reason (the first such
+  check is recorded as `failing` and changes nothing). An entry disabled by
+  hand stays disabled, and a check whose entry was edited while it ran is
+  recorded as `stale` without applying anything. A change bumps the registry version and writes
   an audit row with the actor `registry-check`. Each entry's latest result
   (time, outcome, what changed or why it failed) is kept in
   `registry_checks` and shown on the admin pages.

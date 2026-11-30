@@ -29,7 +29,7 @@ export class RegistryCheck extends WorkflowEntrypoint<Env, RegistryCheckParams> 
     });
     const outcomes: Record<string, CheckOutcome> = {};
     for (const id of ids) {
-      let found: { report: EntryReport } | { error: string } | null;
+      let found: { report: EntryReport; seen: string } | { error: string } | null;
       try {
         found = await step.do(
           `check ${id}`,
@@ -42,7 +42,7 @@ export class RegistryCheck extends WorkflowEntrypoint<Env, RegistryCheckParams> 
               githubToken: this.env.GITHUB_TOKEN || undefined,
               maxAgeMs: Infinity,
             });
-            return { report: await checkEntry(entry, { http, fetch: upstreamFetch }) };
+            return { report: await checkEntry(entry, { http, fetch: upstreamFetch }), seen: entry.updatedAt };
           },
         );
       } catch (err) {

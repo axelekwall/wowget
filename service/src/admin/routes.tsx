@@ -168,11 +168,12 @@ export function adminApp(options: { now: () => number }) {
     if (!entry) return page(c, "Not found", <p>No such registry entry.</p>, 404);
     // The instance ID names the entry and the minute, so a double submit starts one check.
     const minute = new Date(options.now()).toISOString().slice(0, 16).replace(/[-:T]/g, "");
-    try {
-      await c.env.REGISTRY_CHECK.create({ id: `recheck-${entry.id}-${minute}`, params: { entryIds: [entry.id] } });
-    } catch (err) {
-      if (!String(err).toLowerCase().includes("already")) throw err;
-    }
+    const id = `recheck-${entry.id}-${minute}`;
+    const exists = await c.env.REGISTRY_CHECK.get(id).then(
+      () => true,
+      () => false,
+    );
+    if (!exists) await c.env.REGISTRY_CHECK.create({ id, params: { entryIds: [entry.id] } });
     return c.redirect(`/admin/registry/${entry.id}?recheck=1`, 303);
   });
 

@@ -1,7 +1,7 @@
 import { audit, bumpVersion, listEntries, readVersion, versionGuard } from "../admin/store.ts";
 import { disabledReason, type EntryReport } from "./check.ts";
 
-export type CheckOutcome = "ok" | "updated" | "enabled" | "disabled" | "error";
+export type CheckOutcome = "ok" | "updated" | "enabled" | "failing" | "disabled" | "stale" | "error";
 
 export interface CheckResult {
   entryId: number;
@@ -11,6 +11,8 @@ export interface CheckResult {
 }
 
 const ACTOR = "registry-check";
+/** Disabled reasons this check writes, and the only ones it clears again. */
+const CHECK_DISABLED = "installs on no flavor";
 
 /**
  * Records one entry's check and applies what it found: the flavors and folders that install, or
@@ -20,7 +22,7 @@ const ACTOR = "registry-check";
 export async function recordCheck(
   db: D1Database,
   entryId: number,
-  found: { report: EntryReport } | { error: string },
+  found: { report: EntryReport; seen: string } | { error: string },
   now: Date,
 ): Promise<CheckOutcome | undefined> {
   const [entries, version] = await Promise.all([listEntries(db), readVersion(db)]);
@@ -40,8 +42,14 @@ export async function recordCheck(
     return "error";
   }
   const { report } = found;
+  // The entry changed after the check read it (an admin edit): its report is stale.
+  if (entry.updatedAt !== found.seen) {
+    await db.batch([result("stale", "The entry changed during the check; the next check covers it.")]);
+    return "stale";
+  }
   const checked = db.prepare("UPDATE registry_addons SET checked_at = ? WHERE id = ?").bind(at, entryId);
-  if (report.mismatches.length === 0) {
+  const adminDisabled = entry.disabled !== undefined && !entry.disabled.startsWith(CHECK_DISABLED);
+  if (report.mismatches.length === 0 || adminDisabled) {
     await db.batch([checked, result("ok", undefined)]);
     return "ok";
   }
@@ -49,6 +57,15 @@ export async function recordCheck(
   let outcome: CheckOutcome;
   let update: D1PreparedStatement;
   if (report.supported.length === 0) {
+    // One failing check can be an upstream hiccup; disable only on the second in a row.
+    const previous = await db
+      .prepare("SELECT outcome FROM registry_checks WHERE entry_id = ?")
+      .bind(entryId)
+      .first<{ outcome: string }>();
+    if (previous?.outcome !== "failing") {
+      await db.batch([checked, result("failing", report.mismatches)]);
+      return "failing";
+    }
     outcome = "disabled";
     const reason = disabledReason(report, at.slice(0, 10));
     update = db
@@ -64,7 +81,8 @@ export async function recordCheck(
     mismatches: report.mismatches,
     before: { flavors: entry.flavors, folders: entry.folders, disabled: entry.disabled ?? null },
   };
-  // Fails, and is retried by the Workflow step, when an admin change landed in between.
+  // Fails, and is retried by the Workflow step, when an admin change landed after the read
+  // above; the retry then finds updated_at changed and records the check as stale.
   await db.batch([
     versionGuard(db, version),
     update,
