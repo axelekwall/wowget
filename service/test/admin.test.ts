@@ -151,6 +151,13 @@ describe("admin registry", () => {
     expect((await registryVersion()).doc.addons.some((a) => a.name === "Questie")).toBe(false);
   });
 
+  test("starts a re-check of one entry", async () => {
+    const row = await env.DB.prepare("SELECT id FROM registry_addons ORDER BY id LIMIT 1").first<{ id: number }>();
+    const res = await postForm(`/admin/registry/${row!.id}/recheck`, [], await session());
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe(`/admin/registry/${row!.id}?recheck=1`);
+  });
+
   test("refuses a cross-origin form post", async () => {
     const res = await postForm("/admin/registry/1/delete", [], await session(), "https://evil.example");
     expect(res.status).toBe(403);

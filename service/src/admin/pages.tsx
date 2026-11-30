@@ -1,5 +1,6 @@
 import type { Child } from "hono/jsx";
 import { FLAVORS } from "../flavor.ts";
+import type { CheckResult } from "../registry-check/record.ts";
 import type { AdminEntry, AuditRow, EntryInput } from "./store.ts";
 
 const STYLE = `
@@ -54,7 +55,12 @@ export function Layout(props: { title: string; children: Child; signedIn?: boole
   );
 }
 
-export function RegistryList(props: { entries: AdminEntry[]; query: string; version: number }) {
+export function RegistryList(props: {
+  entries: AdminEntry[];
+  checks: Map<number, CheckResult>;
+  query: string;
+  version: number;
+}) {
   const q = props.query.toLowerCase();
   const shown = q
     ? props.entries.filter((e) =>
@@ -77,6 +83,7 @@ export function RegistryList(props: { entries: AdminEntry[]; query: string; vers
             <th>Source</th>
             <th>Flavors</th>
             <th>Folders</th>
+            <th>Last check</th>
           </tr>
         </thead>
         <tbody>
@@ -91,6 +98,9 @@ export function RegistryList(props: { entries: AdminEntry[]; query: string; vers
               <td>{e.source}</td>
               <td>{e.flavors.join(", ")}</td>
               <td>{e.folders.join(", ")}</td>
+              <td>
+                <CheckSummary check={props.checks.get(e.id)} />
+              </td>
             </tr>
           ))}
         </tbody>
@@ -153,7 +163,23 @@ export function EntryForm(props: { action: string; input: Partial<EntryInput>; p
   );
 }
 
-export function EntryPage(props: { entry: AdminEntry; input: Partial<EntryInput>; problems: string[] }) {
+function CheckSummary(props: { check: CheckResult | undefined }) {
+  if (!props.check) return <span class="muted">not checked</span>;
+  const c = props.check;
+  return (
+    <span class={c.outcome === "error" || c.outcome === "disabled" ? "disabled" : c.outcome === "ok" ? "muted" : ""}>
+      {c.outcome} <span class="muted">{c.at.slice(0, 16).replace("T", " ")}</span>
+    </span>
+  );
+}
+
+export function EntryPage(props: {
+  entry: AdminEntry;
+  check: CheckResult | undefined;
+  input: Partial<EntryInput>;
+  problems: string[];
+  notice?: string;
+}) {
   const e = props.entry;
   return (
     <>
@@ -161,7 +187,12 @@ export function EntryPage(props: { entry: AdminEntry; input: Partial<EntryInput>
         Updated {e.updatedAt}
         {e.checkedAt ? `, checked ${e.checkedAt}` : ", not checked yet"}.
       </p>
+      {props.notice ? <p role="status">{props.notice}</p> : null}
       {e.disabled !== undefined ? <p class="disabled">Disabled: {e.disabled}</p> : null}
+      <p>
+        Last check: <CheckSummary check={props.check} />
+      </p>
+      {props.check?.detail ? <pre>{props.check.detail}</pre> : null}
       <EntryForm action={`/admin/registry/${e.id}`} input={props.input} problems={props.problems} submit="Save" />
       <div class="actions">
         {e.disabled === undefined ? (
@@ -175,6 +206,9 @@ export function EntryPage(props: { entry: AdminEntry; input: Partial<EntryInput>
             <button type="submit">Enable</button>
           </form>
         )}
+        <form class="inline" method="post" action={`/admin/registry/${e.id}/recheck`}>
+          <button type="submit">Re-check</button>
+        </form>
         <form class="inline" method="post" action={`/admin/registry/${e.id}/delete`}>
           <button type="submit">Delete</button>
         </form>

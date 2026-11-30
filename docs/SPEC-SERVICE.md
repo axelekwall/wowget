@@ -436,14 +436,22 @@ CREATE TABLE audit (
 );
 ```
 
-- **Checks** (`flavors`, `folders`, `disabled`): a scheduled Workflow starts
-  one check instance per stale entry and queued suggestion, and the admin can
-  start a single recheck. Each upstream request and ZIP inspection is a step. Resolve
-  upstream metadata first. Reuse verification for unchanged releases and
-  inspect changed ZIPs in bounded jobs. Share inspection results across
-  flavors when they use the same archive. A transient upstream or compute
-  failure leaves the last verified registry entry in place and retries the
-  job. New candidates wait for verification.
+- **Checks** (`flavors`, `folders`, `disabled`): the `RegistryCheck` Workflow
+  runs daily and checks every entry, one step per entry, the way the
+  client's `add` would install it on each flavor (resolve, download, read
+  the TOCs; flavors that share an archive share the inspection). The admin
+  Re-check action starts an instance for one entry. A step that fails
+  (an upstream or rate-limit error, not a source that does not install)
+  retries, and after its retries the entry keeps its last verified values.
+  An entry that installs gets the flavors and folders found, and one the
+  check disabled is enabled again; an entry that installs on no flavor in two
+  checks in a row is disabled with the date and first reason (the first such
+  check is recorded as `failing` and changes nothing). An entry disabled by
+  hand stays disabled, and a check whose entry was edited while it ran is
+  recorded as `stale` without applying anything. A change bumps the registry version and writes
+  an audit row with the actor `registry-check`. Each entry's latest result
+  (time, outcome, what changed or why it failed) is kept in
+  `registry_checks` and shown on the admin pages.
 - **WoWInterface catalogue**: a scheduled Workflow downloads and projects the
   catalogue fields listed in SPEC-SEARCH.md. Compare against the live D1
   catalogue and stage only changed rows and removed IDs. Apply the staged
@@ -476,9 +484,9 @@ CREATE TABLE audit (
     check result per flavor; accept (with an editable name and description),
     reject, re-check.
   - **Registry**: list, search, add, edit name, aliases, flavors, folders,
-    description, rank; disable and enable; delete; re-check (with the check
-    Workflow). Until the check Workflow exists, flavors and folders are
-    entered by hand. Every change is validated against the whole registry
+    description, rank; disable and enable; delete; re-check, with each
+    entry's latest check result. Flavors and folders entered by hand are
+    replaced by what the next check finds. Every change is validated against the whole registry
     (names and aliases share one namespace) and bumps the registry version
     in the same `batch()` as the change and its audit row.
   - **Audit**: the latest audit rows.
