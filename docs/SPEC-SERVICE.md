@@ -124,8 +124,8 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 ### Deviations in phases 0 to 2
 
-- **`/v1/version`** reads its body from a one-row D1 table (`app_version`), since the admin
-  API that writes it is phase 3a. Until a row exists it answers `404 not_found`.
+- **`/v1/version`** reads its body from a one-row D1 table (`app_version`), which
+  `/admin/api/version` writes. Until a release has been published it answers `404 not_found`.
 - **Resolve results** also carry `defaultName` (the WoWInterface name `add` uses when none is
   given) and `note` (why an older release was chosen), both `null` when absent. Item error
   codes are `bad_request`, `source`, `flavor`, `upstream` and `internal`.
@@ -462,24 +462,39 @@ CREATE TABLE audit (
   dependency.
 - Behind Cloudflare Access (an application on `/admin/*`, login with the
   maintainer's email one-time code). The Worker also verifies the
-  `Cf-Access-Jwt-Assertion` header against the Access team's keys, so a
-  misconfigured route does not open the admin area.
+  `Cf-Access-Jwt-Assertion` header against the Access team's keys (signature,
+  issuer, audience and expiry), so a misconfigured route does not open the
+  admin area. The team domain and the application's audience tag are Worker
+  variables, `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`; while either is unset,
+  every `/admin` request is refused.
+- The pages accept only a user token (one with an `email` claim), and
+  `/admin/api/version` only a service token (a `common_name` claim, the
+  client ID). Form posts also need a same-origin `Origin` header, and admin
+  responses are `Cache-Control: no-store`.
 - Pages:
-  - **Suggestions**: the queue with count, source, proposed name, note, check
-    result per flavor; accept (with an editable name and description), reject,
-    re-check.
-  - **Registry**: list, search, edit name, aliases, description, rank;
-    disable and enable; delete; re-check.
-  - **Service**: registry version, last check and catalogue import times,
+  - **Suggestions** (3b): the queue with count, source, proposed name, note,
+    check result per flavor; accept (with an editable name and description),
+    reject, re-check.
+  - **Registry**: list, search, add, edit name, aliases, flavors, folders,
+    description, rank; disable and enable; delete; re-check (with the check
+    Workflow). Until the check Workflow exists, flavors and folders are
+    entered by hand. Every change is validated against the whole registry
+    (names and aliases share one namespace) and bumps the registry version
+    in the same `batch()` as the change and its audit row.
+  - **Audit**: the latest audit rows.
+  - **Service** (3b): registry version, last check and catalogue import times,
     request and rate-limit counters for the last 7 days from Analytics
     Engine, and failed Workflow instances. Show aggregate operational
     counters only.
 - Every change writes an audit row: time, actor, action, entry. The actor is
   the Access user's email, the Cloudflare job identity for scheduled work,
   or the release service token's client ID for version publication.
-- `/admin/api/version` accepts release metadata from the publication
-  workflow. Scheduled jobs use Cloudflare bindings and record their
-  results directly in D1.
+- `POST /admin/api/version` takes the `/v1/version` document as its body,
+  checks its shape and stores it as the one `app_version` row. The release
+  workflow's publish job calls it after creating a stable release, with the
+  Access service token in `CF-Access-Client-Id` and `CF-Access-Client-Secret`;
+  prereleases are not announced. Scheduled jobs use Cloudflare bindings and
+  record their results directly in D1.
 
 ## Repository and deployment
 
@@ -512,12 +527,22 @@ CREATE TABLE audit (
      --text <value>` for `GITHUB_TOKEN` and `IP_HASH_SALT` (a long random
      string). Without them the Worker runs with unauthenticated
      GitHub requests and the public development salt.
+  5. The admin area: in Zero Trust, a self-hosted Access application for
+     `wowget.axelekwall.se/admin` with two policies, Allow for the
+     maintainer's email and Service Auth for a service token named for the
+     release workflow. Its audience tag and the team domain
+     (`https://<team>.cloudflareaccess.com`) go into the Worker variables
+     `ACCESS_AUD` and `ACCESS_TEAM_DOMAIN` (same command as the secrets), and
+     the service token's client ID and secret into the GitHub secrets
+     `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`. Without the GitHub
+     secrets the release workflow skips the version announcement with a
+     warning.
 
   | Secret | Where | Used for |
   |---|---|---|
   | GitHub token, read-only public access | Worker | `/v1/resolve`, GitHub search |
   | IP-hash salt | Worker | rate-limit keys |
-  | Access service token (client id and secret) | GitHub Actions | release publication calling `/admin/api/version` |
+  | Access service token (client id and secret), `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET` | GitHub Actions | release publication calling `/admin/api/version` |
   | Cloudflare API token (Workers Scripts, D1 and Workers Routes edit) and the account id, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions | deploying the service and applying D1 migrations |
   | Release signing key (ECDSA P-256 private key), `WOWGET_SIGNING_KEY` | GitHub Actions, release build job only | signing release zips |
   | Better Auth secret | Worker | signing and encrypting dashboard sessions and auth tokens |
