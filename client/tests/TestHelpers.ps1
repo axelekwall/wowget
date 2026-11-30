@@ -49,21 +49,6 @@ function New-WgZip {
     return $Path
 }
 
-# Rewrites the uncompressed size that the central directory of the zip at $Path declares for $Name.
-function Set-WgZipDeclaredSize {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][uint32]$Size)
-    $bytes = [System.IO.File]::ReadAllBytes($Path)
-    for ($i = 0; $i -le $bytes.Length - 46; $i++) {
-        if ([System.BitConverter]::ToUInt32($bytes, $i) -ne 0x02014b50) { continue }
-        $nameLength = [System.BitConverter]::ToUInt16($bytes, $i + 28)
-        if ([System.Text.Encoding]::UTF8.GetString($bytes, $i + 46, $nameLength) -ne $Name) { continue }
-        [System.BitConverter]::GetBytes($Size).CopyTo($bytes, $i + 24)
-        [System.IO.File]::WriteAllBytes($Path, $bytes)
-        return
-    }
-    throw "No central directory entry $Name in $Path"
-}
-
 # The bytes of a zip with one addon folder per key of $Folders, each with a TOC listing the given
 # interface list (default: classic and forever) and a file holding $Content.
 function New-WgAddonZipBytes {

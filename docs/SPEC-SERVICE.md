@@ -461,8 +461,9 @@ CREATE TABLE audit (
   1 GiB declared unpacked size, checked from the central directory before
   each entry is inflated. Entries are inflated in small pieces and stop as
   soon as one unpacks to more than it declares, so the work is bounded by
-  the declared size. Every entry is inflated once to check that it can be
-  read; only the `.toc` files (at most 16 MiB of them) are kept. Going over a
+  the declared size. The download check inflates every entry to see that it
+  can be read; reading the addon folders inflates only the `.toc` files (at
+  most 16 MiB of them). Going over a
   zip limit means the client would refuse the zip too, so it counts as not
   installing.
 - **WoWInterface catalogue**: a scheduled Workflow downloads and projects the
