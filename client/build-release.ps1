@@ -5,6 +5,7 @@
 #   wowget-<version>.zip.sha256  "<sha256>  wowget-<version>.zip"
 #   wowget-<version>.zip.sig     ECDSA P-256 signature (DER) of the zip's SHA-256
 #   install.ps1, install.sh      the installers with the release public key filled in
+#   uninstall.ps1, uninstall.sh  the uninstallers, as they are
 #
 # The signing key is a PKCS#8 PEM file (-SigningKeyPath) or the PEM text in WOWGET_SIGNING_KEY. It
 # must belong to the public key in release-public-key.txt (or -PublicKeyPath), the one place that key
@@ -105,6 +106,9 @@ try {
         $text = [System.IO.File]::ReadAllText([System.IO.Path]::Combine($PSScriptRoot, $installer))
         if (-not $text.Contains('@WOWGET_RELEASE_PUBLIC_KEY@')) { throw "$installer has no @WOWGET_RELEASE_PUBLIC_KEY@ to fill in." }
         [System.IO.File]::WriteAllText([System.IO.Path]::Combine($OutDir, $installer), $text.Replace('@WOWGET_RELEASE_PUBLIC_KEY@', $publicKey), $utf8)
+    }
+    foreach ($uninstaller in 'uninstall.ps1', 'uninstall.sh') {
+        [System.IO.File]::Copy([System.IO.Path]::Combine($PSScriptRoot, $uninstaller), [System.IO.Path]::Combine($OutDir, $uninstaller), $true)
     }
     Write-Output "Built $zipPath ($hex)"
 } finally {

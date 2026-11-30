@@ -1,6 +1,7 @@
 # Installer smoke test: builds a release signed with a throwaway key, runs this platform's installer
-# against it from local files in a temporary install root, then runs "wowget --version" and help through
-# the installed launcher. Nothing touches the real install root, PATH or home directory.
+# against it from local files in a temporary install root, runs "wowget --version" and help through
+# the installed launcher, then the uninstaller. Nothing touches the real install root, PATH or home
+# directory.
 #   pwsh client/tests/smoke-install.ps1 -RuntimeArchive <the runtime.json archive for this platform>
 param(
     [Parameter(Mandatory)][string]$RuntimeArchive,
@@ -62,14 +63,16 @@ try {
     Copy-Item -LiteralPath $RuntimeArchive -Destination ([System.IO.Path]::Combine($runtimeDir, $archiveName))
 
     $root = [System.IO.Path]::Combine($work, 'root')
+    $stateDir = [System.IO.Path]::Combine($work, 'state', 'wowget')
     $homeDir = [System.IO.Path]::Combine($work, 'home')
     [void][System.IO.Directory]::CreateDirectory($homeDir)
     $toUrl = { param($p) ([System.Uri]::new($p)).AbsoluteUri }
     $environment = @{
         WOWGET_VERSION = $version; WOWGET_INSTALL_DIR = $root; WOWGET_SKIP_PATH = '1'; WOWGET_API_URL = 'off'
         WOWGET_DOWNLOAD_BASE = (& $toUrl $release); WOWGET_RUNTIME_BASE = (& $toUrl $runtimeDir)
-        WOWGET_STATE_DIR = [System.IO.Path]::Combine($work, 'state'); WOWGET_CATALOGUE_CONTRIBUTIONS = 'off'
-        HOME = $homeDir; XDG_DATA_HOME = $null; XDG_STATE_HOME = $null; XDG_CONFIG_HOME = $null
+        WOWGET_STATE_DIR = $stateDir; WOWGET_CATALOGUE_CONTRIBUTIONS = 'off'
+        HOME = $homeDir; XDG_DATA_HOME = $null; XDG_STATE_HOME = $null; XDG_CONFIG_HOME = $null; XDG_CACHE_HOME = $null
+        WOWGET_CACHE_DIR = [System.IO.Path]::Combine($work, 'cache', 'wowget'); WOWGET_MANIFEST = $null
     }
     if ($IsWindows) {
         # Users run install.ps1 through "irm | iex" in Windows PowerShell 5.1.
@@ -80,9 +83,25 @@ try {
         $script = [System.IO.Path]::Combine($release, 'install.ps1')
         $install = { Invoke-Program $shell @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "Get-Content -Raw -LiteralPath '$script' | Invoke-Expression") $environment }
         $run = { param([string[]]$a) Invoke-Program $env:ComSpec (@('/d', '/c', [System.IO.Path]::Combine($root, 'bin', 'wowget.cmd')) + $a) }
+        $uninstallScript = [System.IO.Path]::Combine($release, 'uninstall.ps1')
+        $uninstall = { param([hashtable]$e) Invoke-Program $shell @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "Get-Content -Raw -LiteralPath '$uninstallScript' | Invoke-Expression") $e }
+        $launcherPath = [System.IO.Path]::Combine($root, 'bin', 'wowget.cmd')
+        # An earlier version's binary, which the uninstaller removes by name.
+        $oldBinary = [System.IO.Path]::Combine($root, 'bin', 'wowget.exe')
+        $oldBytes = [byte[]](0x4d, 0x5a, 0x90, 0x00)
+        # The uninstaller also looks in %LOCALAPPDATA% and %APPDATA%, here temporary ones.
+        $environment['LOCALAPPDATA'] = [System.IO.Path]::Combine($work, 'localappdata')
+        $environment['APPDATA'] = [System.IO.Path]::Combine($work, 'appdata')
+        $manifestPath = [System.IO.Path]::Combine($environment['APPDATA'], 'wowget', 'wowget.json')
     } else {
         $install = { Invoke-Program '/bin/sh' @([System.IO.Path]::Combine($release, 'install.sh')) $environment }
         $run = { param([string[]]$a) Invoke-Program ([System.IO.Path]::Combine($homeDir, '.local', 'bin', 'wowget')) $a @{ HOME = $homeDir } }
+        $uninstall = { param([hashtable]$e) Invoke-Program '/bin/sh' @([System.IO.Path]::Combine($release, 'uninstall.sh')) $e }
+        $launcherPath = [System.IO.Path]::Combine($homeDir, '.local', 'bin', 'wowget')
+        # An earlier version's binary, which WOWGET_INSTALL_DIR named the directory of.
+        $oldBinary = [System.IO.Path]::Combine($root, 'wowget')
+        $oldBytes = [byte[]](0x7f, 0x45, 0x4c, 0x46)
+        $manifestPath = [System.IO.Path]::Combine($homeDir, '.config', 'wowget', 'wowget.json')
     }
 
     $installed = & $install
@@ -90,7 +109,7 @@ try {
     Assert-That ($installed.Output -match "Installed wowget $([regex]::Escape($version))") 'the installer reports the installed version' $installed.Output
     $current = (Get-Content -Raw ([System.IO.Path]::Combine($root, 'current'))).Trim()
     Assert-That ($current -eq "$version $($runtimeJson.version)") "current names the app and runtime ($current)"
-    Assert-That (Test-Path ([System.IO.Path]::Combine($work, 'state', 'contributions.json'))) 'the contribution opt-out is saved'
+    Assert-That (Test-Path ([System.IO.Path]::Combine($stateDir, 'contributions.json'))) 'the contribution opt-out is saved'
 
     $v = & $run @('--version')
     Assert-That ($v.Exit -eq 0 -and $v.Output.Trim() -eq "wowget $version") 'the launcher runs wowget --version' $v.Output
@@ -106,6 +125,24 @@ try {
     Assert-That ($tampered.Exit -ne 0 -and $tampered.Output -match 'signature') 'the installer refuses a zip whose signature does not verify' $tampered.Output
     $v = & $run @('--version')
     Assert-That ($v.Output.Trim() -eq "wowget $version") 'the installed wowget still runs after the refused install' $v.Output
+
+    # The uninstaller removes this version and an earlier version's binary, and keeps the manifest unless asked.
+    [System.IO.File]::WriteAllBytes($oldBinary, $oldBytes)
+    [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($manifestPath))
+    [System.IO.File]::WriteAllText($manifestPath, '{ "version": 1, "targets": {}, "addons": [] }')
+    $uninstallEnv = @{} + $environment
+    # macOS and Linux: the uninstaller finds the install root through the launcher, as it must when
+    # WOWGET_INSTALL_DIR was set only for the install.
+    if (-not $IsWindows) { $uninstallEnv['WOWGET_INSTALL_DIR'] = $null }
+    $removed = & $uninstall $uninstallEnv
+    Assert-That ($removed.Exit -eq 0) 'the uninstaller runs' $removed.Output
+    Assert-That (-not (Test-Path -LiteralPath $launcherPath) -and -not (Test-Path -LiteralPath $oldBinary)) 'the uninstaller removes the launcher and the earlier binary' $removed.Output
+    Assert-That (-not (Test-Path -LiteralPath $root) -and -not (Test-Path -LiteralPath $stateDir)) 'the uninstaller removes the install root and the state directory' $removed.Output
+    Assert-That ((Test-Path -LiteralPath $manifestPath) -and $removed.Output -match 'Kept your manifest') 'the uninstaller keeps the manifest' $removed.Output
+    $purge = @{} + $uninstallEnv
+    $purge['WOWGET_REMOVE_MANIFEST'] = '1'
+    $removed = & $uninstall $purge
+    Assert-That ($removed.Exit -eq 0 -and -not (Test-Path -LiteralPath $manifestPath)) 'the uninstaller removes the manifest with WOWGET_REMOVE_MANIFEST=1' $removed.Output
 } finally {
     if ($Keep) { Write-Output "kept $work" } else { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 }

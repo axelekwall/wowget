@@ -27,7 +27,7 @@ if ($Lint) {
     }
     $findings = @(
         & $analyze @{ Path = [System.IO.Path]::Combine($client, 'Wowget'); Recurse = $true; Settings = $settings }
-        foreach ($script in 'wowget.ps1', 'build-release.ps1', 'install.ps1') {
+        foreach ($script in 'wowget.ps1', 'build-release.ps1', 'install.ps1', 'uninstall.ps1') {
             & $analyze @{ Path = [System.IO.Path]::Combine($client, $script); Settings = $settings }
         }
         & $analyze @{ Path = $PSScriptRoot; Recurse = $true; Settings = $testSettings }

@@ -99,7 +99,9 @@ removes the old `wowget.exe`, `wowget.exe.old` and leftover update files from
 the install directory; on macOS and Linux the launcher replaces the old binary
 at `~/.local/bin/wowget`. If you had set `WOWGET_INSTALL_DIR` for the old
 binary, note that it now names the install root, and the installer removes an
-old binary found directly in it.
+old binary found directly in it. To start from a clean slate instead, run the
+uninstaller (see [Uninstall](#uninstall)) first; it removes the earlier
+version too.
 
 This version does not carry over the old version's state: it reads neither
 `wowget.toml` nor the state database (`state.db`). To pick up the addons the
@@ -120,6 +122,57 @@ The terminal UI (`wowget tui`) is gone. Every other command is still here,
 with the same names and flags. `search --limit` is now at most 50,
 `search --refresh` does nothing, and `GITHUB_TOKEN` and `WOWGET_REGISTRY_URL`
 are no longer read.
+
+## Uninstall
+
+One uninstaller removes this version and the earlier single-binary versions.
+
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/axelekwall/wowget/releases/latest/download/uninstall.ps1 | iex
+```
+
+macOS and Linux:
+
+```sh
+curl -fsSL https://github.com/axelekwall/wowget/releases/latest/download/uninstall.sh | sh
+```
+
+It removes:
+
+- this version's launcher (`wowget.cmd` on Windows, `~/.local/bin/wowget`
+  elsewhere), the app and PowerShell runtime under the install root (see
+  [Install](#install)), and on Windows the `bin` entry on your user PATH;
+- an earlier version's `wowget.exe` and its update leftovers on Windows, or
+  its `~/.local/bin/wowget` binary on macOS and Linux, and its `state.db`;
+- the state and cache directories of both, including downloaded zips.
+
+It keeps:
+
+- **Your addons.** They stay installed and keep working. To remove them too,
+  run `wowget remove <name>` for each before uninstalling, or delete their
+  folders from `Interface/AddOns`. The `.wowget.json` marker files in their
+  folders do nothing without wowget.
+- **Your manifest** (`wowget.json`, and `wowget.toml` from an earlier
+  version), so a reinstall can pick up where you left off. To delete it as
+  well, set `WOWGET_REMOVE_MANIFEST=1` (shown below). A manifest linked from a
+  dotfiles repository loses only the link.
+
+```sh
+curl -fsSL https://github.com/axelekwall/wowget/releases/latest/download/uninstall.sh | WOWGET_REMOVE_MANIFEST=1 sh
+```
+
+```powershell
+$env:WOWGET_REMOVE_MANIFEST = '1'; irm https://github.com/axelekwall/wowget/releases/latest/download/uninstall.ps1 | iex
+```
+
+If you had set `WOWGET_STATE_DIR`, `WOWGET_CACHE_DIR` or `WOWGET_MANIFEST` for
+wowget, set them the same way for the uninstaller. Since such a directory may
+hold other things, it deletes only the files wowget writes in a
+`WOWGET_STATE_DIR` and leaves a `WOWGET_CACHE_DIR` for you to delete. It finds
+an install root moved with `WOWGET_INSTALL_DIR` through the launcher, so that
+one need not be set again.
 
 ## Usage
 
