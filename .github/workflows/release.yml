@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # build-release.ps1 needs PowerShell 7.6: the release pinned in client/runtime.json, not the
       # runner's.
       - name: Download the pinned PowerShell
@@ -81,7 +81,7 @@ jobs:
         run: |
           "$PWSH" -NoLogo -NoProfile -File client/build-release.ps1 -Version "$TAG" -OutDir dist/client -RegistryJson "$RUNNER_TEMP/registry.json" $PUBLIC_KEY_ARGS $SIGNING_KEY_ARGS
           ls -l dist/client
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release
           path: dist/client/
@@ -101,7 +101,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release
           path: release
@@ -169,7 +169,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release
           path: release
