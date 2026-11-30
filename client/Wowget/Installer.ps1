@@ -273,7 +273,8 @@ function Install-WowgetRelease {
                 catch { $unrestored.Add($name) }
             }
             if ($unrestored.Count) {
-                throw (New-WowgetError 'io' "${Addon}: install failed ($(Get-WowgetErrorMessage $failure)) and restoring $($unrestored -join ', ') also failed; the previous copies are in $oldDir.")
+                $unmarked = Write-WowgetRecoveryNote $oldDir $Addon 'install'
+                throw (New-WowgetError 'io' "${Addon}: install failed ($(Get-WowgetErrorMessage $failure)) and restoring $($unrestored -join ', ') also failed; the previous copies are in $oldDir$unmarked.")
             }
             [void](Remove-WowgetBestEffort $oldDir)
             if (Test-WowgetLockedException $failure) { throw (New-WowgetLockedError $Addon $moving $failure) }
@@ -292,6 +293,27 @@ function Install-WowgetRelease {
     } finally {
         # Best effort, so that a cleanup failure does not hide the error that got here.
         [void](Remove-WowgetBestEffort $tmpDir)
+    }
+}
+
+# The note that marks a .wowget-old-* directory as a recovery copy: it holds folders a failed restore
+# could not put back, so doctor reports it and --clean keeps it.
+$script:RecoveryNoteFile = '.wowget-recovery.json'
+
+# Writes the recovery note into $Dir. Never throws, since it runs on the way to reporting the real
+# error; returns the text to append to that error's "they are in <dir>" when the note could not be written.
+function Write-WowgetRecoveryNote {
+    param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][string]$Addon, [Parameter(Mandatory)][string]$Operation)
+    try {
+        $note = [ordered]@{
+            addon = $Addon; operation = $Operation
+            createdAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+            message = "wowget could not put these folders back after a failed $Operation of $Addon. Move the ones you want to keep back into the AddOns folder, then delete this directory."
+        }
+        [System.IO.File]::WriteAllText([System.IO.Path]::Combine($Dir, $script:RecoveryNoteFile), (ConvertTo-WowgetJsonText $note) + "`n")
+        return ''
+    } catch {
+        return ", which wowget could not mark as a recovery copy, so move them out before running `"wowget doctor --clean`""
     }
 }
 
@@ -324,7 +346,8 @@ function Uninstall-WowgetAddon {
                 catch { $unrestored.Add($name) }
             }
             if ($unrestored.Count) {
-                throw (New-WowgetError 'io' "${Addon}: uninstall failed ($(Get-WowgetErrorMessage $failure)) and restoring $($unrestored -join ', ') also failed; they are in $holdDir.")
+                $unmarked = Write-WowgetRecoveryNote $holdDir $Addon 'uninstall'
+                throw (New-WowgetError 'io' "${Addon}: uninstall failed ($(Get-WowgetErrorMessage $failure)) and restoring $($unrestored -join ', ') also failed; they are in $holdDir$unmarked.")
             }
             [void](Remove-WowgetBestEffort $holdDir)
             if (Test-WowgetLockedException $failure) { throw (New-WowgetLockedError $Addon ([System.IO.Path]::Combine($TargetDir, $folder)) $failure) }

@@ -88,6 +88,34 @@ function New-WowgetIssue {
     return [pscustomobject]$fields
 }
 
+# A .wowget-old-* directory with the recovery note and something besides it: the addon, the operation
+# and the entries it holds, or $null for a disposable leftover. The note's presence decides, so one
+# that does not parse, or a directory that cannot be listed, still counts as a recovery copy.
+function Get-WowgetRecoveryCopy {
+    param([Parameter(Mandatory)][string]$Dir)
+    $notePath = [System.IO.Path]::Combine($Dir, $script:RecoveryNoteFile)
+    if (-not [System.IO.File]::Exists($notePath)) { return $null }
+    $entries = @()
+    try {
+        $entries = @([System.IO.Directory]::GetFileSystemEntries($Dir) | ForEach-Object { [System.IO.Path]::GetFileName($_) } |
+                Where-Object { $_ -cne $script:RecoveryNoteFile } | Sort-Object)
+        if ($entries.Count -eq 0) { return $null }
+    } catch {
+        $entries = @()
+    }
+    $addon = $null; $operation = $null
+    try {
+        $note = ConvertFrom-WowgetJson (Read-WowgetText $notePath)
+        if ($note -is [System.Collections.IDictionary]) {
+            if ($note['addon'] -is [string]) { $addon = $note['addon'] }
+            if ($note['operation'] -is [string]) { $operation = $note['operation'] }
+        }
+    } catch {
+        $addon = $null
+    }
+    return [pscustomobject]@{ Addon = $addon; Operation = $operation; Entries = [string[]]$entries }
+}
+
 function Invoke-WowgetDoctor {
     param([Parameter(Mandatory)][hashtable]$Options, [switch]$Clean)
     $loaded = Read-WowgetLoaded $Options
@@ -123,6 +151,13 @@ function Invoke-WowgetDoctor {
         foreach ($dir in [System.IO.Directory]::GetDirectories($target.Path)) {
             $name = [System.IO.Path]::GetFileName($dir)
             if (-not $name.StartsWith('.wowget-old-') -and -not $name.StartsWith('.wowget-tmp-')) { continue }
+            $recovery = Get-WowgetRecoveryCopy $dir
+            if ($recovery) {
+                $what = if ($recovery.Entries.Count) { $recovery.Entries -join ', ' } else { 'folders' }
+                $cause = if ($recovery.Operation -and $recovery.Addon) { "a failed $($recovery.Operation) of $($recovery.Addon)" } else { 'a failed change' }
+                $issues.Add((New-WowgetIssue 'recovery_copy' $target.Name $recovery.Addon -Path $dir -Folders $recovery.Entries -Message "$($target.Name): recovery copy $dir holds $what, which wowget could not put back after $cause; move what you want to keep into $($target.Path), then delete $dir. doctor --clean keeps it while it holds anything."))
+                continue
+            }
             if ($Clean -and (Remove-WowgetBestEffort $dir)) { $cleaned.Add($dir); continue }
             $issues.Add((New-WowgetIssue 'leftover_temp_dir' $target.Name -Path $dir -Message "$($target.Name): leftover temporary directory $dir."))
         }

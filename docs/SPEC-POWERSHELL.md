@@ -572,7 +572,8 @@ The steps of SPEC-MVP.md, "Installer", with markers in place of state rows:
 4. Flavor check per folder unless the service returned `flavorVerified`.
 5. Ownership check through markers.
 6. Write the marker into every new folder, then swap folders in with the
-   rollback and locked-file handling of today.
+   rollback and locked-file handling of today. Replaced folders wait in
+   `<AddOns>/.wowget-old-<random>/` until the swap is done.
 7. Remove folders of the previous install that are not in the new set.
 
 Uninstall removes the folders whose marker names the addon. Cache pruning keeps
@@ -591,6 +592,15 @@ does this per addon: when one target of an addon fails to install, the
 addon's other targets are put back and each of its rows reports the error,
 while other addons carry on. A row that fails to resolve does not hold back
 the addon's other targets. `install` repairs each row on its own.
+
+When an install, an uninstall or the undo of a multi-target change fails and
+putting the moved folders back fails too, the `.wowget-old-*` directory holds
+the only copy of those folders. wowget writes `.wowget-recovery.json` into it
+(`addon`, `operation`: `install`, `uninstall` or `undo`, `createdAt`,
+`message`) and the error names the directory. That note makes it a recovery
+copy: `doctor` reports it and `--clean` never deletes it while it holds
+anything besides the note. If the note cannot be written, the error says so
+and tells the user to move the folders out before `doctor --clean`.
 
 Each cache path segment (the addon name in lower case, the release id, the
 filename) must be a valid file name on every platform. A segment is used as it
@@ -631,7 +641,7 @@ client's, except:
 | `search` | `GET /v1/search`. `--github` stays. `--refresh` is removed, since the catalogue lives on the service; passing it is an unknown-option `usage` error. `--limit` is at most 50, the service's cap; more is a `usage` error. Rows are marked `inManifest` by comparing sources case-insensitively, as today. |
 | `suggest [name...]` | Until the service's suggestion queue exists (service phase 3b), opens the prefilled GitHub issue of SPEC-REGISTRY-SUGGEST.md, which the maintainer now handles by hand (the issue-to-pull-request workflow retired in service phase 3a). Afterwards it sends the manifest addons the registry lacks to `POST /v1/suggestions` and prints the result, with no browser and no GitHub account; `--print` lists what would be sent and sends nothing. |
 | `reconcile [--adopt]` | Unmanaged folders (no marker) are grouped and matched as today: registry `folders`, then TOC IDs (`X-GitHub`, `X-GitHub-Repo`, `X-Repository`, `X-Website`, `X-WoWI-ID`, and the `X-Curse-*` fields that only mark an addon as CurseForge). Matching runs on the device using the registry snapshot and local TOC IDs. Unmanaged folder names stay local, so the old WoWInterface catalogue-based guess is dropped. `--adopt` writes markers. A group with no source whose TOCs carry `X-Curse-*` fields gets `curseforge: true` and shows "CurseForge only". `--adopt` installs the latest release over the folders, as today, so the markers name a real release; it needs the service. The manifest edit is checked before anything is installed, and the hand-installed folders are kept until the manifest is saved: when saving fails, the install is undone and they are put back. |
-| `doctor [--clean]` | Adds marker checks: unparseable markers, an install whose folders disagree, orphaned markers. Keeps the `portable_target` hints. `--clean` prunes the cache. The issue kinds are `invalid_marker`, `marker_mismatch` (folders of one addon whose markers name different releases, sources or folder lists) and `orphan_marker` (with `folders`). `missing_cached_zip` is not reported for `releaseId: "unknown"`, which names no zip. `stale_cache` covers release directories that no marker on a target on this machine names as current or previous. |
+| `doctor [--clean]` | Adds marker checks: unparseable markers, an install whose folders disagree, orphaned markers. Keeps the `portable_target` hints. `--clean` prunes the cache. The issue kinds are `invalid_marker`, `marker_mismatch` (folders of one addon whose markers name different releases, sources or folder lists) and `orphan_marker` (with `folders`). `missing_cached_zip` is not reported for `releaseId: "unknown"`, which names no zip. `stale_cache` covers release directories that no marker on a target on this machine names as current or previous. `leftover_temp_dir` is a `.wowget-tmp-*` or `.wowget-old-*` directory an interrupted run left in a target; `--clean` deletes it. `recovery_copy` is a `.wowget-old-*` directory with a recovery note (see "Installer"), with `path`, `addon` and `folders` (what it holds besides the note); the message says to move what to keep back into the AddOns folder and delete the directory by hand. `--clean` keeps it while it holds anything besides the note, and deletes it as a leftover once it does not. |
 | `self-update [--check] [--force]` | See "Self-update". |
 | `login` | Approve this device in the browser and enable optional sync. |
 | `sync` | Fetch and apply queued changes for this device and report results. |
