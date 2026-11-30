@@ -333,7 +333,7 @@ Rules carried over from the Bun client:
 | Machine state (device sync metadata, target ID map, contribution setting, operation receipts, lock file) | `%LOCALAPPDATA%\wowget\state\` | `~/Library/Application Support/wowget/` | `$XDG_STATE_HOME/wowget/` | `WOWGET_STATE_DIR` |
 | Cache | `%LOCALAPPDATA%\wowget\cache\` | `~/Library/Caches/wowget/` | `$XDG_CACHE_HOME/wowget/` | `WOWGET_CACHE_DIR` |
 | Game directory | as SPEC-TARGETS-WINDOWS.md | | | `WOWGET_GAME_DIR`, `--game-dir` |
-| Service | `https://api.wowget.dev` (placeholder until the domain is chosen) | | | `WOWGET_API_URL` |
+| Service | `https://wowget.axelekwall.se` | | | `WOWGET_API_URL` |
 
 The machine state directory holds `sync.json` (enrollment, the map from
 manifest target names to opaque device-local target IDs, the last report

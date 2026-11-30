@@ -25,7 +25,7 @@ function Install-Wowget {
 
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'wowget: only 64-bit Windows is supported.' }
     $root = if ($env:WOWGET_INSTALL_DIR) { $env:WOWGET_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'wowget' }
-    $api = if ($env:WOWGET_API_URL) { $env:WOWGET_API_URL.TrimEnd('/') } else { 'https://api.wowget.dev' }
+    $api = if ($env:WOWGET_API_URL) { $env:WOWGET_API_URL.TrimEnd('/') } else { 'https://wowget.axelekwall.se' }
 
     # Downloads, or copies when $From is a local path or file: URL.
     function Get-File([string]$From, [string]$To) {

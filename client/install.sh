@@ -39,7 +39,7 @@ rid="$os-$arch"
 root="${WOWGET_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/wowget}"
 case "$root" in /*) ;; *) root="$PWD/$root" ;; esac
 bin="$HOME/.local/bin"
-api="${WOWGET_API_URL:-https://api.wowget.dev}"
+api="${WOWGET_API_URL:-https://wowget.axelekwall.se}"
 
 # The Linux runtime aborts at start without libicu; invariant globalization lets it run.
 if [ "$os" = linux ] && [ -z "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-}" ]; then
