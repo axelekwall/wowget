@@ -543,7 +543,7 @@ function Invoke-WowgetCli {
                 $journal = Read-WowgetJournal $stateDir
                 if ($null -ne $journal) {
                     $message = Get-WowgetJournalMessage $journal
-                    if ($journal.Pending.Count) { throw (New-WowgetError 'conflict' $message) }
+                    if (-not $journal.Valid -or $journal.Pending.Count) { throw (New-WowgetError 'conflict' $message) }
                     # Nothing is left to restore, so it is reported once and replaced by this run's journal.
                     $Stderr.Write("wowget: warning: $message`n")
                     [void](Remove-WowgetBestEffort $journal.Path)

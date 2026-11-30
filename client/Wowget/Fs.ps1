@@ -271,7 +271,7 @@ function Read-WowgetJournal {
 function Get-WowgetJournalMessage {
     param([Parameter(Mandatory)]$Journal)
     if (-not $Journal.Valid) {
-        return "$($Journal.Path) records an interrupted wowget command but cannot be read; check the .wowget-old-* directories in your AddOns directories, then delete it."
+        return "$($Journal.Path) records an interrupted wowget command but cannot be read. The .wowget-old-* directories in your AddOns directories may hold the only copies of addon folders it moved aside; move back the folders you want to keep, then delete the file."
     }
     $what = "`"wowget $($Journal.Command)`""
     if ($Journal.StartedAt) { $what += " (started $($Journal.StartedAt))" }
@@ -279,5 +279,5 @@ function Get-WowgetJournalMessage {
         return "$what was interrupted; nothing it moved aside is left. Run `"wowget doctor`" to check the addons it touched."
     }
     $where = ($Journal.Pending | ForEach-Object { "$($_.Dir) ($($_.Addon), from $($_.TargetDir))" }) -join '; '
-    return "$what was interrupted and left addon folders moved aside in $where. To undo it, move the folders in each directory back into the AddOns directory it came from, replacing those there; to keep the current folders, delete the directory instead. Then run `"wowget doctor`" to check the addons."
+    return "$what was interrupted and left the addon folders it replaced or removed in $where. They are the copies from before that command: to go back to them, move the folders in each directory back into the AddOns directory it came from, replacing those there; to keep the current folders, delete the directory instead. Then run `"wowget doctor`" to check the addons."
 }

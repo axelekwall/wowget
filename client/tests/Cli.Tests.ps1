@@ -192,7 +192,7 @@ InModuleScope Wowget {
             $doctor = Invoke-WowgetDoctor -Options (New-WgOptions $dirs) -Clean
             $issue = $doctor.issues | Where-Object kind -EQ 'interrupted_operation'
             $issue.folders | Should -Be @($aside)
-            $issue.message | Should -Match 'move the folders in each directory back'
+            $issue.message | Should -Match 'copies from before that command'
             $doctor.issues.kind | Should -Not -Contain 'leftover_temp_dir'
             [System.IO.Directory]::Exists([System.IO.Path]::Combine($aside, 'Foo')) | Should -BeTrue
 
@@ -204,15 +204,18 @@ InModuleScope Wowget {
             [System.IO.File]::Exists((Get-WowgetJournalPath $dirs.State)) | Should -BeFalse
         }
 
-        It 'warns about and drops a journal it cannot read' {
+        It 'refuses to run with a journal it cannot read, and doctor --clean keeps the moved-aside folders' {
             [void](New-WgManifest $dirs)
+            $aside = New-WgDir $dirs @('wow', 'forever', 'Interface', 'AddOns', '.wowget-old-unknown', 'Foo')
             [void][System.IO.Directory]::CreateDirectory($dirs.State)
             [System.IO.File]::WriteAllText((Get-WowgetJournalPath $dirs.State), '{ nope')
-            (Invoke-WowgetDoctor -Options (New-WgOptions $dirs)).issues.kind | Should -Contain 'interrupted_operation'
             $r = Invoke-WgCli $dirs @('install')
-            $r.Exit | Should -Be 0
+            $r.Exit | Should -Be 1
             $r.Err | Should -Match 'cannot be read'
-            [System.IO.File]::Exists((Get-WowgetJournalPath $dirs.State)) | Should -BeFalse
+            $c = Invoke-WowgetDoctor -Options (New-WgOptions $dirs) -Clean
+            $c.issues.kind | Should -Contain 'interrupted_operation'
+            [System.IO.Directory]::Exists($aside) | Should -BeTrue
+            [System.IO.File]::Exists((Get-WowgetJournalPath $dirs.State)) | Should -BeTrue
         }
 
         It 'fails a write command with a locked error while another process holds the lock' {
