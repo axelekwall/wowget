@@ -131,6 +131,18 @@ InModuleScope Wowget {
             Get-WgErrorCode { Invoke-WowgetRemove -Options (New-WgOptions $dirs) -Name 'Nope' } | Should -Be 'not_found'
         }
 
+        It 'installs the selected source after a remove, when another source had the same name, release and file' {
+            $paths = New-WgManifest $dirs
+            [void](Add-WgRelease -Source 'github:original/Foo' -ReleaseId 'v1' -NoSha -Bytes (New-WgAddonZipBytes @{ Foo = '' } -Content 'original'))
+            [void](Add-WgRelease -Source 'github:fork/Foo' -ReleaseId 'v1' -NoSha -Bytes (New-WgAddonZipBytes @{ Foo = '' } -Content 'fork'))
+            $script:WgReleases['github:fork/Foo|*'].filename = $script:WgReleases['github:original/Foo|*'].filename
+            [void](Invoke-WowgetAdd -Options (New-WgOptions $dirs) -Source 'github:original/Foo')
+            [void](Invoke-WowgetRemove -Options (New-WgOptions $dirs) -Name 'Foo')
+            [void](Invoke-WowgetAdd -Options (New-WgOptions $dirs) -Source 'github:fork/Foo')
+            [System.IO.File]::ReadAllText([System.IO.Path]::Combine($paths.forever, 'Foo', 'code.lua')) | Should -Be 'fork'
+            (Invoke-WowgetList -Options (New-WgOptions $dirs)).addons[0].source | Should -Be 'github:fork/Foo'
+        }
+
         It 'adds a bare name from the registry, naming the addon after the entry' {
             [void](New-WgManifest $dirs)
             $script:WgRoutes['https://api.test/v1/registry'] = @{ StatusCode = 200; Body = '{"version":1,"addons":[{"name":"Questie","aliases":[],"source":"github:Questie/Questie","flavors":["forever"],"folders":["Questie"],"disabled":null}]}' }
@@ -258,7 +270,7 @@ InModuleScope Wowget {
             [System.IO.File]::ReadAllText([System.IO.Path]::Combine($paths.era, 'Foo', 'code.lua')) | Should -Be 'v1'
             Get-WgFolders $paths.forever | Should -Be @('Bar', 'Foo', 'FooData')
             [System.IO.File]::ReadAllText($dirs.Manifest) | Should -BeExactly $before
-            Get-WowgetCachedZipPath $dirs.Cache 'Foo' 'v1' $marker.Filename | Should -Exist
+            Get-WowgetCachedZipPath $dirs.Cache 'Foo' 'github:a/Foo' 'v1' $marker.Filename | Should -Exist
 
             [System.IO.Directory]::Delete($blocker, $true)
             $updated = Invoke-WowgetUpdate -Options (New-WgOptions $dirs)

@@ -487,6 +487,10 @@ wowget writes one marker into every addon folder it installs:
 - `previous` holds the install that this one replaced, so `rollback` can find
   its zip in the cache. One level of history, as `rollback` uses today. A
   reinstall of the same release (a repair) keeps the marker's `previous`.
+  `previous` names no source, so its zip is looked up under the install's
+  source. After an entry's source changes in place, the previous release's
+  zip is cached under the old source, and `rollback` reports it missing
+  instead of installing it under the new source.
 - Folders without a marker are unmanaged: `reconcile` lists them, `update`
   and `remove` never touch them. Folders starting with `Blizzard_` are
   ignored.
@@ -554,7 +558,7 @@ url: sources write the cache.
 
 The steps of SPEC-MVP.md, "Installer", with markers in place of state rows:
 
-1. Download into `<cache>/<addon>/<releaseId>/<filename>`, verify.
+1. Download into `<cache>/<addon>/<releaseId>+<source hash>/<filename>`, verify.
 2. Extract into `<AddOns>/.wowget-tmp-<random>/` with
    `System.IO.Compression.ZipFile`, rejecting absolute paths and `..`. A zip
    may hold at most 50,000 entries and unpack to at most 1 GiB: both are
@@ -597,6 +601,20 @@ trailing dots and spaces become `_`, reserved Windows device names (`CON`,
 appended. The hash keeps names that differ only in those characters (`A?B`,
 `A*B`) in separate directories, so pruning one addon's cache never touches
 another's.
+
+The release directory is the release id's segment, `+`, and the first 16 hex
+digits of the SHA-256 of the source: for `github:` the lower-cased
+`github:owner/repo`, for other sources the source as written in the manifest.
+Two sources can publish the same release id and file name (a fork with the
+same tag and asset), and a cached zip whose release has no checksum is reused
+without a download, so a release is only ever reused for the source it came
+from.
+
+Release directories from 1.0.0 have no source hash. Nothing reads them: an
+addon's next `add` or `update` prunes them, and `doctor` reports them as
+`stale_cache` (`--clean` deletes them). Until an install's next update,
+`doctor` reports its zip as `missing_cached_zip`, and `rollback` to a release
+installed before the upgrade fails with the zip missing.
 
 ## Commands
 

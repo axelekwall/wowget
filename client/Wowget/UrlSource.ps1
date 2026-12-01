@@ -26,7 +26,7 @@ function Resolve-WowgetUrlSource {
     )
     $recordPath = Get-WowgetUrlRecordPath $CacheDir $Spec.Url
     $record = Read-WowgetUrlRecord $recordPath
-    $previousPath = if ($record) { Get-WowgetCachedZipPath $CacheDir $Addon $record.Sha256 $record.Filename } else { $null }
+    $previousPath = if ($record) { Get-WowgetCachedZipPath $CacheDir $Addon $Spec.Raw $record.Sha256 $record.Filename } else { $null }
     $usable = $null -ne $previousPath -and [System.IO.File]::Exists($previousPath)
 
     $headers = @{}
@@ -51,7 +51,7 @@ function Resolve-WowgetUrlSource {
             $filename = Get-WowgetUrlLastSegment $Spec.Url
             if (-not $filename) { $filename = "$Addon.zip" }
             Invoke-WowgetEvent $OnEvent @{ type = 'download:start'; addon = $Addon; url = $Spec.Url; filename = $filename }
-            $localPath = Get-WowgetCachedZipPath $CacheDir $Addon $sha256 $filename
+            $localPath = Get-WowgetCachedZipPath $CacheDir $Addon $Spec.Raw $sha256 $filename
             [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($localPath))
             [System.IO.File]::Move($part, $localPath, $true)
             $doc = [ordered]@{ etag = $response.Headers['ETag']; lastModified = $response.Headers['Last-Modified']; sha256 = $sha256; filename = $filename }
