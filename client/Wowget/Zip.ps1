@@ -15,6 +15,11 @@ function Get-WowgetZipEntrySegments {
     return $segments
 }
 
+# Limits on what an archive may unpack to, checked on the declared sizes before anything is read and
+# on the bytes actually read. Addon zips come from third parties.
+$script:MaxZipEntries = 50000
+$script:MaxZipUnpackedBytes = 1GB
+
 function Open-WowgetZip {
     param([Parameter(Mandatory)][string]$Path)
     try {
@@ -24,33 +29,128 @@ function Open-WowgetZip {
     }
 }
 
-# Whether $Path is a zip whose entries can all be read.
+function New-WowgetZipSizeError {
+    param([string]$Detail)
+    return New-WowgetError 'zip' "Refusing zip: it unpacks to $Detail than the limit of $(Format-WowgetByteSize $script:MaxZipUnpackedBytes)."
+}
+
+# The entry count the end-of-central-directory record of $Path declares, or $null without one. Read
+# before opening the archive, since ZipArchive builds an object for every entry up front.
+function Get-WowgetZipDeclaredEntryCount {
+    param([Parameter(Mandatory)][string]$Path)
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        # The record is 22 bytes plus a comment of at most 65535.
+        $tail = [int][System.Math]::Min($stream.Length, 65557)
+        $bytes = [byte[]]::new($tail)
+        [void]$stream.Seek(-$tail, [System.IO.SeekOrigin]::End)
+        $stream.ReadExactly($bytes, 0, $tail)
+        for ($i = $tail - 22; $i -ge 0; $i--) {
+            if ([System.BitConverter]::ToUInt32($bytes, $i) -ne 0x06054b50) { continue }
+            $count = [long][System.BitConverter]::ToUInt16($bytes, $i + 10)
+            if ($count -eq 0xFFFF -and $i -ge 20 -and [System.BitConverter]::ToUInt32($bytes, $i - 20) -eq 0x07064b50) {
+                $zip64 = [System.BitConverter]::ToInt64($bytes, $i - 12)
+                if ($zip64 -ge 0 -and $zip64 + 56 -le $stream.Length) {
+                    $record = [byte[]]::new(56)
+                    [void]$stream.Seek($zip64, [System.IO.SeekOrigin]::Begin)
+                    $stream.ReadExactly($record, 0, 56)
+                    if ([System.BitConverter]::ToUInt32($record, 0) -eq 0x06064b50) { $count = [System.BitConverter]::ToInt64($record, 32) }
+                }
+            }
+            return $count
+        }
+        return $null
+    } finally {
+        $stream.Dispose()
+    }
+}
+
+function New-WowgetZipCountError {
+    param([long]$Count)
+    return New-WowgetError 'zip' "Refusing zip: it has $Count entries, more than the limit of $script:MaxZipEntries."
+}
+
+# Throws a "zip" error when the zip at $Path declares more entries than the limit.
+function Assert-WowgetZipEntryCount {
+    param([Parameter(Mandatory)][string]$Path)
+    $count = Get-WowgetZipDeclaredEntryCount $Path
+    if ($null -ne $count -and $count -gt $script:MaxZipEntries) { throw (New-WowgetZipCountError $count) }
+}
+
+# Throws a "zip" error when the archive has more entries, or declares more unpacked bytes, than the limits.
+function Assert-WowgetZipLimits {
+    param([Parameter(Mandatory)][System.IO.Compression.ZipArchive]$Archive)
+    $entries = $Archive.Entries
+    if ($entries.Count -gt $script:MaxZipEntries) {
+        throw (New-WowgetZipCountError $entries.Count)
+    }
+    $total = 0L
+    foreach ($entry in $entries) { $total += $entry.Length }
+    if ($total -gt $script:MaxZipUnpackedBytes) { throw (New-WowgetZipSizeError "$(Format-WowgetByteSize $total), more") }
+}
+
+# Copies the data of $Entry to $Destination, adding the bytes read to $Total. Throws a "zip" error as
+# soon as $Total passes the unpacked-size limit, whatever size the entry declared.
+function Copy-WowgetZipEntry {
+    param(
+        [Parameter(Mandatory)][System.IO.Compression.ZipArchiveEntry]$Entry,
+        [Parameter(Mandatory)][System.IO.Stream]$Destination,
+        [Parameter(Mandatory)][ref]$Total
+    )
+    $buffer = [byte[]]::new(81920)
+    $source = $Entry.Open()
+    try {
+        while (($read = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $Total.Value += $read
+            if ($Total.Value -gt $script:MaxZipUnpackedBytes) { throw (New-WowgetZipSizeError 'more') }
+            $Destination.Write($buffer, 0, $read)
+        }
+    } finally {
+        $source.Dispose()
+    }
+}
+
+# Whether $Path is a zip whose entries can all be read. An archive over the limits is a "zip" error.
 function Test-WowgetZip {
     param([Parameter(Mandatory)][string]$Path)
     try {
+        Assert-WowgetZipEntryCount $Path
         $archive = [System.IO.Compression.ZipFile]::OpenRead($Path)
     } catch {
+        if (Get-WowgetErrorCode $_) { throw }
         return $false
     }
     try {
-        $buffer = [byte[]]::new(81920)
-        foreach ($entry in $archive.Entries) {
-            $stream = $entry.Open()
-            try { while ($stream.Read($buffer, 0, $buffer.Length) -gt 0) { } } finally { $stream.Dispose() }
-        }
+        Assert-WowgetZipLimits $archive
+        $total = 0L
+        foreach ($entry in $archive.Entries) { Copy-WowgetZipEntry $entry ([System.IO.Stream]::Null) ([ref]$total) }
         return $true
     } catch {
+        if (Get-WowgetErrorCode $_) { throw }
         return $false
     } finally {
         $archive.Dispose()
     }
 }
 
-# Extracts $Path into $Dest. All entries are checked before anything is written.
+# Extracts $Path into $Dest. All entries and the limits are checked before anything is written; a file
+# that fails while being written is deleted, the rest of $Dest is left to the caller.
 function Expand-WowgetZip {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Dest)
+    try {
+        Assert-WowgetZipEntryCount $Path
+    } catch {
+        if (Get-WowgetErrorCode $_) { throw }
+        throw (New-WowgetError 'zip' "Could not read zip: $(Get-WowgetErrorMessage $_)")
+    }
     $archive = Open-WowgetZip $Path
     try {
+        try {
+            Assert-WowgetZipLimits $archive
+        } catch {
+            if (Get-WowgetErrorCode $_) { throw }
+            throw (New-WowgetError 'zip' "Could not read zip: $(Get-WowgetErrorMessage $_)")
+        }
         $plan = foreach ($entry in $archive.Entries) {
             $name = $entry.FullName
             [pscustomobject]@{
@@ -60,6 +160,7 @@ function Expand-WowgetZip {
             }
         }
         $root = [System.IO.Path]::GetFullPath($Dest).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+        $total = 0L
         foreach ($item in @($plan)) {
             if ($item.Segments.Count -eq 0) { continue }
             $target = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine([string[]](@($Dest) + $item.Segments)))
@@ -71,12 +172,23 @@ function Expand-WowgetZip {
                 continue
             }
             [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($target))
+            $file = $null
             try {
-                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($item.Entry, $target, $true)
+                $file = [System.IO.File]::Create($target)
+                Copy-WowgetZipEntry $item.Entry $file ([ref]$total)
             } catch {
-                if (Test-WowgetLockedException $_) { throw }
+                if ($file) {
+                    $file.Dispose()
+                    $file = $null
+                    [void](Remove-WowgetBestEffort $target)
+                }
+                if ((Get-WowgetErrorCode $_) -or (Test-WowgetLockedException $_)) { throw }
                 throw (New-WowgetError 'zip' "Could not read zip: $(Get-WowgetErrorMessage $_)")
+            } finally {
+                if ($file) { $file.Dispose() }
             }
+            # Kept from the archive as ExtractToFile did; an out-of-range date is not worth failing over.
+            try { [System.IO.File]::SetLastWriteTime($target, $item.Entry.LastWriteTime.DateTime) } catch { Write-Debug "Kept the extraction time of ${target}: $_" }
         }
     } finally {
         $archive.Dispose()

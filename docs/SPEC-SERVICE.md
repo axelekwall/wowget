@@ -455,6 +455,29 @@ CREATE TABLE audit (
   an audit row with the actor `registry-check`. Each entry's latest result
   (time, outcome, what changed or why it failed) is kept in
   `registry_checks` and shown on the admin pages.
+- **Check limits**: the download is read once, as a stream, so the Worker's
+  memory does not grow with the archive: there is no cap on its size. The
+  same pass computes the SHA-256 and MD5 the source lists and inflates every
+  entry to see that it can be read, keeping only the `## Interface` lines of
+  the `.toc` files (at most 1 MiB of them; some addons keep megabytes of
+  data in other TOC metadata lines) and the last 16 MiB of the archive, from
+  which the central directory is read once the stream ends. A download has
+  120 seconds, body included; running out is an upstream failure that
+  retries and keeps the entry's last values, not a reason to disable it. The
+  zip has the client's limits, at most 50,000 entries and 1 GiB unpacked,
+  checked from the sizes each local header declares and again on the bytes
+  inflated. Entries are inflated in small pieces and stop as soon as one
+  unpacks to more than it declares. The client reads the central directory,
+  so the entries the stream found must match it: same names in the same
+  order, compression and sizes, and each directory entry pointing at the
+  local header the stream read (after a data-descriptor entry, where the
+  stream cannot follow the headers, at least not into another entry). Entry names count against the 16 MiB directory limit as
+  they stream past. Going over a zip limit or a mismatch means
+  the client would refuse the zip or see different files, so it counts as
+  not installing. The exception is an entry that puts its sizes in a data
+  descriptor after its data: a stream finds its end by the next signature,
+  which a file can contain, so a problem reading such an entry is an
+  upstream failure instead.
 - **WoWInterface catalogue**: a scheduled Workflow downloads and projects the
   catalogue fields listed in SPEC-SEARCH.md. Compare against the live D1
   catalogue and stage only changed rows and removed IDs. Apply the staged

@@ -1,13 +1,45 @@
-import { zipSync } from "fflate";
+import { Zip, ZipPassThrough, zipSync } from "fflate";
 import { describe, expect, test } from "vite-plus/test";
-import { CachedHttp } from "../src/http.ts";
+import { CachedHttp, type FetchFn } from "../src/http.ts";
 import { normaliseName, parseRegistry } from "../src/registry.ts";
-import { extractAddons, folderSupportsFlavor } from "../src/registry-check/addons.ts";
+import { extractAddons, folderSupportsFlavor, ZIP_LIMITS, ZipReader } from "../src/registry-check/addons.ts";
 import { checkEntry, disabledReason } from "../src/registry-check/check.ts";
-import { downloadZip, md5Hex } from "../src/registry-check/download.ts";
+import { DOWNLOAD_LIMITS, downloadZip } from "../src/registry-check/download.ts";
 import { fakeFetch, json } from "./helpers/fetch.ts";
 
 const text = (s: string) => new TextEncoder().encode(s);
+
+const digestHex = async (algorithm: string, bytes: Uint8Array) =>
+  [...new Uint8Array(await crypto.subtle.digest(algorithm, bytes))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+/** A zip whose entries are stored and put their sizes in a data descriptor after the data. */
+function zipWithDescriptors(files: Record<string, Uint8Array>): Uint8Array {
+  const parts: Uint8Array[] = [];
+  const zip = new Zip((err, chunk) => {
+    if (err) throw err;
+    parts.push(chunk);
+  });
+  for (const [name, data] of Object.entries(files)) {
+    const file = new ZipPassThrough(name);
+    zip.add(file);
+    file.push(data, true);
+  }
+  zip.end();
+  return new Uint8Array(parts.flatMap((p) => [...p]));
+}
+
+/** A response streaming `bytes` in `size`-byte chunks. */
+const chunked = (bytes: Uint8Array, size = 1000) =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < bytes.length; i += size) controller.enqueue(bytes.slice(i, i + size));
+        controller.close();
+      },
+    }),
+  );
 
 const QUESTIE = {
   name: "Questie",
@@ -103,6 +135,217 @@ describe("extractAddons", () => {
   });
 });
 
+/**
+ * Rewrites the uncompressed size `zip` declares for `name`, in the central directory and, unless
+ * `directoryOnly`, in the local header.
+ */
+function setDeclaredSize(zip: Uint8Array, name: string, size: number, directoryOnly = false): Uint8Array {
+  const out = zip.slice();
+  const view = new DataView(out.buffer);
+  const named = (at: number, length: number) => new TextDecoder().decode(out.subarray(at, at + length)) === name;
+  let found = 0;
+  for (let i = 0; i + 46 <= out.length; i++) {
+    const signature = view.getUint32(i, true);
+    if (signature === 0x04034b50 && !directoryOnly && named(i + 30, view.getUint16(i + 26, true))) {
+      view.setUint32(i + 22, size, true);
+      found++;
+    } else if (signature === 0x02014b50 && named(i + 46, view.getUint16(i + 28, true))) {
+      view.setUint32(i + 24, size, true);
+      found++;
+    }
+  }
+  if (found !== (directoryOnly ? 1 : 2)) throw new Error(`no entry ${name}`);
+  return out;
+}
+
+describe("zip limits", () => {
+  const big = zipSync({ "Foo/Foo.toc": text("## Interface: 11507\n"), "Foo/big.lua": new Uint8Array(5000) });
+
+  test("refuse a small zip that unpacks past the limit and one with too many entries", () => {
+    expect(big.length).toBeLessThan(1000);
+    expect(() => extractAddons(big, { ...ZIP_LIMITS, maxUnpackedBytes: 1024 })).toThrow(
+      expect.objectContaining({
+        code: "zip",
+        message: expect.stringContaining("unpacks to more than the limit of 1 KiB"),
+      }),
+    );
+    expect(() => extractAddons(big, { ...ZIP_LIMITS, maxEntries: 1 })).toThrow(
+      expect.objectContaining({ code: "zip", message: expect.stringContaining("more than the limit of 1 entries") }),
+    );
+    expect(() => extractAddons(big, { ...ZIP_LIMITS, maxTocBytes: 4 })).toThrow(
+      expect.objectContaining({ code: "zip", message: expect.stringContaining(".toc files") }),
+    );
+  });
+
+  test("keep only .toc files, and stop an entry that unpacks past its declared size", () => {
+    const [folder] = extractAddons(big);
+    expect(folder!.files.get("big.lua")).toBeUndefined();
+    expect(new TextDecoder().decode(folder!.files.get("Foo.toc"))).toBe("## Interface: 11507\n");
+    expect(() => extractAddons(setDeclaredSize(big, "Foo/Foo.toc", 5))).toThrow(
+      expect.objectContaining({
+        code: "zip",
+        message: expect.stringContaining("Foo/Foo.toc unpacks to more than the 5 bytes"),
+      }),
+    );
+  });
+
+  test("keep only the ## Interface lines of a .toc, however large it is", () => {
+    const data = Array.from({ length: 2000 }, (_, i) => `## X-Data-${i}: ${"x".repeat(100)}\n`).join("");
+    const toc = `\uFEFF## Interface: 11507\r\n${data}## Interface-Cata: 40402\n`;
+    const zip = zipSync({ "Foo/Foo.toc": [text(toc), { level: 0 }] });
+    const [folder] = extractAddons(zip, { ...ZIP_LIMITS, maxTocBytes: 1024 });
+    expect(folder!.files.get("Foo.toc")).toEqual(text("\uFEFF## Interface: 11507\r\n## Interface-Cata: 40402\n"));
+    expect(folderSupportsFlavor(folder!, "cata")).toBe("yes");
+    expect(folderSupportsFlavor(folder!, "classic")).toBe("yes");
+  });
+
+  test("find ## Interface lines wherever the chunks split them, among many short lines", () => {
+    const toc = `\uFEFF## Interface: 11507\r\n${"\n#a\n".repeat(20_000)}##\tINTERFACE-Cata: 40402\n## Title: Foo\n`;
+    const zip = zipSync({ "Foo/Foo.toc": [text(toc), { level: 0 }] });
+    for (const size of [1, 7, 64]) {
+      const reader = new ZipReader();
+      for (let i = 0; i < zip.length; i += size) reader.push(zip.subarray(i, i + size));
+      expect(new TextDecoder().decode(reader.end().get("Foo/Foo.toc"))).toBe(
+        "## Interface: 11507\r\n##\tINTERFACE-Cata: 40402\n",
+      );
+    }
+  });
+
+  test("read the central directory from the kept tail of a long stream", () => {
+    const zip = zipSync({
+      "Foo/Foo.toc": text("## Interface: 11507\n"),
+      "Foo/big.lua": crypto.getRandomValues(new Uint8Array(20_000)),
+    });
+    const reader = new ZipReader({ ...ZIP_LIMITS, maxDirectoryBytes: 512 });
+    for (let i = 0; i < zip.length; i += 100) reader.push(zip.subarray(i, i + 100));
+    expect([...reader.end().keys()]).toEqual(["Foo/Foo.toc", "Foo/big.lua"]);
+  });
+
+  test("refuse entry names past the directory limit before the stream ends", () => {
+    const names = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`${"x".repeat(100)}/${i}.lua`, text("")]));
+    const reader = new ZipReader({ ...ZIP_LIMITS, maxDirectoryBytes: 1024 });
+    expect(() => reader.push(zipSync(names))).toThrow(
+      expect.objectContaining({ code: "zip", message: expect.stringContaining("central directory is larger") }),
+    );
+  });
+
+  test("refuse a central directory entry that points into another entry's data", () => {
+    const header = (signature: number, length: number, name: Uint8Array) => {
+      const out = new Uint8Array(length + name.length);
+      new DataView(out.buffer).setUint32(0, signature, true);
+      out.set(name, length);
+      return { out, view: new DataView(out.buffer) };
+    };
+    const local = (name: string, data: Uint8Array, extra = new Uint8Array(0)) => {
+      const { out, view } = header(0x04034b50, 30, text(name));
+      view.setUint16(4, 20, true);
+      view.setUint32(18, data.length, true);
+      view.setUint32(22, data.length, true);
+      view.setUint16(26, text(name).length, true);
+      view.setUint16(28, extra.length, true);
+      return new Uint8Array([...out, ...extra, ...data]);
+    };
+    const central = (name: string, size: number, offset: number) => {
+      const { out, view } = header(0x02014b50, 46, text(name));
+      view.setUint32(20, size, true);
+      view.setUint32(24, size, true);
+      view.setUint16(28, text(name).length, true);
+      view.setUint32(42, offset, true);
+      return out;
+    };
+    // The client would install the hidden Foo.toc; a stream sees only the decoy after pad.bin.
+    const hiddenToc = text("## Interface: 110000\n#\n");
+    const hidden = local("Foo/Foo.toc", hiddenToc);
+    const pad = local("pad.bin", hidden);
+    const decoy = local("Foo/Foo.toc", text("## Interface: 11507\n##\n"));
+    const directory = new Uint8Array([
+      ...central("pad.bin", hidden.length, 0),
+      ...central("Foo/Foo.toc", hiddenToc.length, 30 + "pad.bin".length),
+    ]);
+    const { out: end, view } = header(0x06054b50, 22, new Uint8Array(0));
+    view.setUint16(8, 2, true);
+    view.setUint16(10, 2, true);
+    view.setUint32(12, directory.length, true);
+    view.setUint32(16, pad.length + decoy.length, true);
+    const pointsElsewhere = expect.objectContaining({
+      code: "zip",
+      message: expect.stringContaining("points Foo/Foo.toc at another place than its local header"),
+    });
+    expect(() => extractAddons(new Uint8Array([...pad, ...decoy, ...directory, ...end]))).toThrow(pointsElsewhere);
+
+    // The same with the hidden header in pad.bin's extra field, which the central directory does not describe.
+    const padded = local("pad.bin", new Uint8Array(0), hidden);
+    const directory2 = new Uint8Array([
+      ...central("pad.bin", 0, 0),
+      ...central("Foo/Foo.toc", hiddenToc.length, 30 + "pad.bin".length),
+    ]);
+    view.setUint32(12, directory2.length, true);
+    view.setUint32(16, padded.length + decoy.length, true);
+    expect(() => extractAddons(new Uint8Array([...padded, ...decoy, ...directory2, ...end]))).toThrow(pointsElsewhere);
+  });
+
+  test("refuse a zip whose local headers and central directory disagree", () => {
+    expect(() => extractAddons(setDeclaredSize(big, "Foo/big.lua", 4000, true))).toThrow(
+      expect.objectContaining({
+        code: "zip",
+        message: expect.stringContaining("local headers and central directory disagree about Foo/big.lua"),
+      }),
+    );
+  });
+
+  test("refuse a central directory that does not fit in the kept tail", () => {
+    expect(() => extractAddons(big, { ...ZIP_LIMITS, maxDirectoryBytes: 64 })).toThrow(
+      expect.objectContaining({ code: "zip", message: expect.stringContaining("central directory is larger") }),
+    );
+  });
+
+  test("read entries whose sizes follow their data", () => {
+    const toc = text("## Interface: 11507\n");
+    const zip = zipWithDescriptors({ "Foo/Foo.toc": toc, "Foo/Foo.lua": text("-- foo\n") });
+    expect(zip[6]! & 8).toBe(8);
+    expect(extractAddons(zip)[0]!.files.get("Foo.toc")).toEqual(toc);
+  });
+
+  test("do not disable an addon whose data descriptor entry the stream cannot delimit", () => {
+    // A stored file containing the data descriptor signature ends there for a streaming reader.
+    const data = new Uint8Array(3000);
+    data.set([0x50, 0x4b, 0x07, 0x08], 1500);
+    const zip = zipWithDescriptors({ "Foo/Foo.toc": text("## Interface: 11507\n"), "Foo/art.blp": data });
+    expect(() => extractAddons(zip)).toThrow(
+      expect.objectContaining({ code: "network", message: expect.stringContaining("Could not check Foo/art.blp") }),
+    );
+  });
+
+  test("read the entry count and offset from a zip64 end record", () => {
+    const plain = zipSync({ "Foo/Foo.toc": text("## Interface: 11507\n") });
+    const eocd = plain.length - 22;
+    const view = new DataView(plain.buffer);
+    const record = new DataView(new ArrayBuffer(56));
+    record.setUint32(0, 0x06064b50, true);
+    record.setBigUint64(32, BigInt(view.getUint16(eocd + 10, true)), true);
+    record.setBigUint64(48, BigInt(view.getUint32(eocd + 16, true)), true);
+    const locator = new DataView(new ArrayBuffer(20));
+    locator.setUint32(0, 0x07064b50, true);
+    locator.setBigUint64(8, BigInt(eocd), true);
+    const end = plain.slice(eocd);
+    const endView = new DataView(end.buffer);
+    endView.setUint16(10, 0xffff, true);
+    endView.setUint32(16, 0xffffffff, true);
+    const zip64 = new Uint8Array([
+      ...plain.subarray(0, eocd),
+      ...new Uint8Array(record.buffer),
+      ...new Uint8Array(locator.buffer),
+      ...end,
+    ]);
+    expect(extractAddons(zip64).map((f) => f.name)).toEqual(["Foo"]);
+  });
+
+  test("read stored entries", () => {
+    const stored = zipSync({ "Foo/Foo.toc": [text("## Interface: 11507\n"), { level: 0 }] });
+    expect(new TextDecoder().decode(extractAddons(stored)[0]!.files.get("Foo.toc"))).toBe("## Interface: 11507\n");
+  });
+});
+
 describe("folderSupportsFlavor", () => {
   const folder = (files: Record<string, string>) => ({
     name: "Foo",
@@ -133,13 +376,12 @@ describe("downloadZip", () => {
     flavorVerified: false,
   };
 
-  test("returns the bytes when the listed checksums match", async () => {
-    const sha256 = [...new Uint8Array(await crypto.subtle.digest("SHA-256", zip))]
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-    const { fetch } = fakeFetch({ "https://dl/42": () => new Response(zip) });
-    const bytes = await downloadZip({ ...resolved, sha256, md5: (await md5Hex(zip)).toUpperCase() }, fetch);
-    expect(bytes).toEqual(zip);
+  test("returns the entries when the listed checksums match", async () => {
+    const sha256 = await digestHex("SHA-256", zip);
+    const md5 = (await digestHex("MD5", zip)).toUpperCase();
+    const { fetch } = fakeFetch({ "https://dl/42": () => chunked(zip, 7) });
+    const files = await downloadZip({ ...resolved, sha256, md5 }, fetch);
+    expect(files.get("Foo/Foo.toc")).toEqual(text("## Interface: 11507\n"));
   });
 
   test("rejects a checksum mismatch, a web page and a failed download as network errors", async () => {
@@ -165,8 +407,83 @@ describe("downloadZip", () => {
     });
   });
 
-  test("md5Hex matches the RFC 1321 test vector", async () => {
-    expect(await md5Hex(text("abc"))).toBe("900150983cd24fb0d6963f7d28e17f72");
+  test("stops reading as soon as the zip passes a limit, however long the body is", async () => {
+    const big = zipSync({ "Foo/Foo.toc": text("## Interface: 11507\n"), "Foo/big.lua": new Uint8Array(5000) });
+    let sent = false;
+    let cancelled = false;
+    const endless = () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.enqueue(sent ? new Uint8Array(1024) : big);
+            sent = true;
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+      );
+    const { fetch } = fakeFetch({ "https://dl/42": endless });
+    await expect(downloadZip(resolved, fetch, { ...DOWNLOAD_LIMITS, maxUnpackedBytes: 1024 })).rejects.toMatchObject({
+      code: "zip",
+      message: expect.stringContaining("unpacks to more than the limit of 1 KiB"),
+    });
+    expect(cancelled).toBe(true);
+  });
+
+  test("gives up on a download past its deadline, before or during the body", async () => {
+    const hanging: FetchFn = (_input, init) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    await expect(downloadZip(resolved, hanging, { ...DOWNLOAD_LIMITS, timeoutMs: 20 })).rejects.toMatchObject({
+      code: "network",
+      message: expect.stringContaining("Download of https://dl/42 failed"),
+    });
+    let cancelled = false;
+    const trickle = () =>
+      new Response(
+        new ReadableStream({
+          pull: (controller) =>
+            new Promise<void>((resolve) =>
+              setTimeout(() => {
+                if (!cancelled) controller.enqueue(new Uint8Array(16));
+                resolve();
+              }, 2),
+            ),
+          cancel() {
+            cancelled = true;
+          },
+        }),
+      );
+    const { fetch } = fakeFetch({ "https://dl/42": trickle });
+    await expect(downloadZip(resolved, fetch, { ...DOWNLOAD_LIMITS, timeoutMs: 50 })).rejects.toMatchObject({
+      code: "network",
+      message: expect.stringContaining("Download of https://dl/42 failed"),
+    });
+    expect(cancelled).toBe(true);
+  });
+
+  test("rejects a body shorter than its Content-Length", async () => {
+    const { fetch } = fakeFetch({
+      "https://dl/42": () => new Response(zip, { headers: { "content-length": String(zip.length + 10) } }),
+    });
+    await expect(downloadZip(resolved, fetch)).rejects.toMatchObject({
+      code: "network",
+      message: expect.stringContaining(`ended after ${zip.length} of ${zip.length + 10} bytes`),
+    });
+  });
+
+  test("rejects a zip with an unreadable entry that is not a TOC", async () => {
+    const corrupt = zipSync({ "Foo/Foo.toc": text("## Interface: 11507\n"), "Foo/core.lua": new Uint8Array(5000) });
+    // The first occurrence of the name is in the local header; fflate writes no extra field there.
+    const name = text("Foo/core.lua");
+    const at = corrupt.findIndex((_, i) => name.every((b, j) => corrupt[i + j] === b));
+    // Block type 3 is invalid in deflate.
+    corrupt.fill(0xff, at + name.length, at + name.length + 4);
+    const { fetch } = fakeFetch({ "https://dl/42": () => new Response(corrupt) });
+    await expect(downloadZip(resolved, fetch)).rejects.toMatchObject({
+      code: "zip",
+      message: expect.stringContaining("Foo/core.lua"),
+    });
   });
 });
 
