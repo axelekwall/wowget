@@ -401,7 +401,7 @@ Rules carried over from the Bun client:
 | Machine state (lock file, journal, contribution opt-out; from phase 4 also device sync metadata, the target ID map and operation receipts) | `%LOCALAPPDATA%\wowget\state\` | `~/Library/Application Support/wowget/` | `$XDG_STATE_HOME/wowget/` | `WOWGET_STATE_DIR` |
 | Cache | `%LOCALAPPDATA%\wowget\cache\` | `~/Library/Caches/wowget/` | `$XDG_CACHE_HOME/wowget/` | `WOWGET_CACHE_DIR` |
 | Game directory | as SPEC-TARGETS-WINDOWS.md | | | `WOWGET_GAME_DIR`, `--game-dir` |
-| Service | `https://wowget.axelekwall.se` (the release's, see "Release artifact") | | | `WOWGET_API_URL` |
+| Service | `https://wowget.oaew.dev` (the release's, see "Release artifact") | | | `WOWGET_API_URL` |
 
 The machine state directory holds `wowget.lock`, `journal.json` while a
 command that moves folders runs (see "Journal") and, when the installer saved

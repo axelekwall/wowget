@@ -372,7 +372,7 @@ The cache holds downloaded zips, which `rollback` reinstalls from;
 ### The wowget service
 
 wowget looks up releases, search results and the addon registry through the
-wowget service at `https://wowget.axelekwall.se`. It downloads addon zips
+wowget service at `https://wowget.oaew.dev`. It downloads addon zips
 itself, straight from GitHub or WoWInterface, and only from those hosts over
 HTTPS, and checks the SHA-256 or MD5 the service returns.
 
