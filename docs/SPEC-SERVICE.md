@@ -555,11 +555,11 @@ CREATE TABLE audit (
 - One repository. `client/` for the PowerShell client, `service/` for the
   Worker and its server-rendered admin pages (later also the public catalogue
   and the account dashboard).
-- Path filters: the client release workflow runs on changes under `client/`;
-  `service-ci.yml` deploys `service/` on pushes to `main` that change it, with a Cloudflare API token from a GitHub secret. Commit types
-  stay as AGENTS.md describes; a service-only change uses `feat(service)` or
-  `fix(service)` and does not cut a client release (the release workflow
-  checks the paths).
+- `service-ci.yml` deploys `service/` on pushes to `main` that change it,
+  with a Cloudflare API token from a GitHub secret. Commit types stay as
+  AGENTS.md describes. `release-on-merge.yml` checks neither paths nor
+  scopes: any `feat`, `fix` or `perf` on `main` releases the client,
+  `feat(service)` and `fix(service)` included.
 - GitHub Actions handles CI, deployment, and release publication.
   Catalogue ingestion and registry checks with their retries run on
   Cloudflare after deployment, and from 3b the suggestion checks and
