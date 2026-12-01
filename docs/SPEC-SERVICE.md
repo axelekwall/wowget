@@ -457,7 +457,7 @@ CREATE TABLE audit (
   memory does not grow with the archive: there is no cap on its size. The
   same pass computes the SHA-256 and MD5 the source lists and inflates every
   entry to see that it can be read, keeping only the `## Interface` lines of
-  the `.toc` files (at most 16 MiB of them; some addons keep megabytes of
+  the `.toc` files (at most 1 MiB of them; some addons keep megabytes of
   data in other TOC metadata lines) and the last 16 MiB of the archive, from
   which the central directory is read once the stream ends. A download has
   120 seconds, body included; running out is an upstream failure that
@@ -467,7 +467,9 @@ CREATE TABLE audit (
   inflated. Entries are inflated in small pieces and stop as soon as one
   unpacks to more than it declares. The client reads the central directory,
   so the entries the stream found must match it: same names in the same
-  order, compression and sizes. Going over a zip limit or a mismatch means
+  order, compression and sizes, and no directory entry pointing into the
+  data of another. Entry names count against the 16 MiB directory limit as
+  they stream past. Going over a zip limit or a mismatch means
   the client would refuse the zip or see different files, so it counts as
   not installing. The exception is an entry that puts its sizes in a data
   descriptor after its data: a stream finds its end by the next signature,

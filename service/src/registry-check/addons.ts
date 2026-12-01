@@ -49,7 +49,7 @@ export interface ZipLimits {
 export const ZIP_LIMITS: ZipLimits = {
   maxEntries: 50_000,
   maxUnpackedBytes: 1024 * 1024 * 1024,
-  maxTocBytes: 16 * 1024 * 1024,
+  maxTocBytes: 1024 * 1024,
   maxDirectoryBytes: 16 * 1024 * 1024,
 };
 
@@ -94,6 +94,9 @@ function concat(chunks: Uint8Array[]): Uint8Array {
   return out;
 }
 
+const directoryError = (limits: ZipLimits) =>
+  zipError(`Refusing zip: its central directory is larger than the limit of ${formatBytes(limits.maxDirectoryBytes)}.`);
+
 interface DirectoryEntry {
   name: string;
   compression: number;
@@ -101,6 +104,7 @@ interface DirectoryEntry {
   originalSize: number;
   /** The offset of the entry's local header in the archive. */
   local: number;
+  nameLength: number;
   descriptor: boolean;
 }
 
@@ -129,9 +133,7 @@ function centralDirectory(tail: Uint8Array, tailStart: number, limits: ZipLimits
     throw zipError(`Refusing zip: it has more than the limit of ${limits.maxEntries} entries.`);
   }
   if (tailStart + tail.length - offset > limits.maxDirectoryBytes || offset < tailStart) {
-    throw zipError(
-      `Refusing zip: its central directory is larger than the limit of ${formatBytes(limits.maxDirectoryBytes)}.`,
-    );
+    throw directoryError(limits);
   }
   offset -= tailStart;
   const entries: DirectoryEntry[] = [];
@@ -161,10 +163,39 @@ function centralDirectory(tail: Uint8Array, tailStart: number, limits: ZipLimits
       break;
     }
     const descriptor = (flags & 8) !== 0;
-    entries.push({ name, compression: u16(tail, offset + 10), size, originalSize, local, descriptor });
+    entries.push({ name, compression: u16(tail, offset + 10), size, originalSize, local, nameLength, descriptor });
     offset += 46 + nameLength + extraLength + u16(tail, offset + 32);
   }
   return entries;
+}
+
+const INTERFACE = [...new TextEncoder().encode("interface")];
+const isSpace = (b: number) => b === 0x20 || (b >= 0x09 && b <= 0x0d);
+
+/**
+ * Whether a line starting with `bytes` can hold an `## Interface` field, or undefined while its
+ * start does not show it yet. Decided on the raw bytes, without decoding, since a .toc can have
+ * millions of lines.
+ */
+function interfaceLine(bytes: Uint8Array, length: number, first: boolean): boolean | undefined {
+  let i = 0;
+  if (first && bytes[0] === 0xef) {
+    for (const b of [0xef, 0xbb, 0xbf]) {
+      if (i >= length) return undefined;
+      if (bytes[i++] !== b) return false;
+    }
+  }
+  for (let hashes = 0; hashes < 2; hashes++) {
+    if (i >= length) return undefined;
+    if (bytes[i++] !== 0x23) return false;
+  }
+  while (i < length && isSpace(bytes[i]!)) i++;
+  if (i >= length) return length > 64 ? false : undefined;
+  for (const b of INTERFACE) {
+    if (i >= length) return undefined;
+    if ((bytes[i++]! | 0x20) !== b) return false;
+  }
+  return true;
 }
 
 /**
@@ -173,51 +204,55 @@ function centralDirectory(tail: Uint8Array, tailStart: number, limits: ZipLimits
  */
 class TocLines {
   private readonly lines: Uint8Array[] = [];
-  private line: Uint8Array[] = [];
-  private lineLength = 0;
-  /** Whether the current line is kept, once its start has shown it. */
-  private keep: boolean | undefined;
+  /** The start of the current line, until it shows whether the line is kept; never past 80 bytes. */
+  private readonly pending = new Uint8Array(128);
+  private pendingLength = 0;
+  private state: "start" | "keep" | "drop" = "start";
   private first = true;
   kept = 0;
 
   push(data: Uint8Array) {
-    let start = 0;
-    for (let newline = data.indexOf(10); ; newline = data.indexOf(10, start)) {
+    let i = 0;
+    while (i < data.length) {
+      if (this.state === "start") {
+        const b = data[i++]!;
+        // Most lines are decided by their first byte.
+        if (this.pendingLength === 0 && b !== 0x23 && !(this.first && b === 0xef)) {
+          if (b === 10) this.newLine();
+          else this.state = "drop";
+          continue;
+        }
+        this.pending[this.pendingLength++] = b;
+        const keep = interfaceLine(this.pending, this.pendingLength, this.first) ?? (b === 10 ? false : undefined);
+        if (keep === undefined) continue;
+        if (keep) this.keep(this.pending.slice(0, this.pendingLength));
+        this.pendingLength = 0;
+        this.state = keep ? "keep" : "drop";
+        if (b === 10) this.newLine();
+        continue;
+      }
+      const newline = data.indexOf(10, i);
       const end = newline < 0 ? data.length : newline + 1;
-      this.add(data.subarray(start, end));
-      if (newline < 0) break;
-      this.endLine();
-      start = end;
+      if (this.state === "keep") this.keep(data.slice(i, end));
+      i = end;
+      if (newline >= 0) this.newLine();
     }
   }
 
   end(): Uint8Array {
-    this.endLine();
+    if (this.state === "start" && interfaceLine(this.pending, this.pendingLength, this.first)) {
+      this.keep(this.pending.slice(0, this.pendingLength));
+    }
     return concat(this.lines.length ? this.lines : [new Uint8Array(0)]);
   }
 
-  private add(part: Uint8Array) {
-    if (part.length === 0 || this.keep === false) return;
-    this.line.push(part.slice());
-    this.lineLength += part.length;
-    if (this.keep) this.kept += part.length;
-    else if (this.lineLength >= 64) this.decide();
+  private keep(bytes: Uint8Array) {
+    this.lines.push(bytes);
+    this.kept += bytes.length;
   }
 
-  private decide() {
-    let start = new TextDecoder().decode(concat(this.line).subarray(0, 64));
-    if (this.first) start = start.replace(/^\uFEFF/, "");
-    this.keep = /^##\s*interface/i.test(start);
-    if (this.keep) this.kept += this.lineLength;
-    else this.line = [];
-  }
-
-  private endLine() {
-    if (this.keep === undefined && this.lineLength > 0) this.decide();
-    if (this.keep) this.lines.push(...this.line);
-    this.line = [];
-    this.lineLength = 0;
-    this.keep = undefined;
+  private newLine() {
+    this.state = "start";
     this.first = false;
   }
 }
@@ -257,7 +292,8 @@ export class ZipReader {
   private unpacked = 0;
   private declaredUnpacked = 0;
   private tocBytes = 0;
-  private hasDescriptor = false;
+  /** What the entries' names would take in a central directory, which must fit the limit too. */
+  private directoryBytes = 0;
   private error: unknown;
 
   private readonly limits: ZipLimits;
@@ -279,15 +315,23 @@ export class ZipReader {
     for (let i = 0; i < chunk.length; i += PIECE) this.feed(chunk.subarray(i, i + PIECE), false);
   }
 
-  /** Ends the archive and returns its entry names, mapped to their contents for .toc files. */
+  /** Ends the archive and returns its entry names, mapped to the `## Interface` lines for .toc files. */
   end(): ZipFiles {
     this.feed(new Uint8Array(0), true);
     const tail = concat(this.tail);
+    this.tail.length = 0;
     const directory = centralDirectory(tail, this.total - tail.length, this.limits).sort((a, b) => a.local - b.local);
     for (let i = 0; i < Math.max(directory.length, this.entries.length); i++) {
       const listed = directory[i];
       const read = this.entries[i];
-      if (listed?.descriptor) this.hasDescriptor = true;
+      const previous = directory[i - 1];
+      // Entries that overlap could point the client at a local header hidden in another entry's data.
+      if (listed && previous) {
+        const previousEnd = previous.local + 30 + previous.nameLength + previous.size + (previous.descriptor ? 12 : 0);
+        if (listed.local < previousEnd) {
+          throw zipError(`Refusing zip: ${listed.name} overlaps ${previous.name} in its central directory.`);
+        }
+      }
       const agree =
         listed &&
         read &&
@@ -298,7 +342,9 @@ export class ZipReader {
         (read.size === undefined || (read.size === listed.size && read.originalSize === listed.originalSize));
       if (agree) continue;
       const name = (listed ?? read)!.name;
-      if (this.hasDescriptor) throw descriptorError(name, "its local entries and central directory disagree");
+      if (listed?.descriptor || (read && read.size === undefined)) {
+        throw descriptorError(name, "its local entry and central directory disagree");
+      }
       throw zipError(`Refusing zip: its local headers and central directory disagree about ${name}.`);
     }
     return this.files;
@@ -330,9 +376,10 @@ export class ZipReader {
       if (compression !== 0 && compression !== 8) {
         throw unreadable(`${name} uses unsupported compression ${compression}`);
       }
+      this.directoryBytes += 46 + name.length;
+      if (this.directoryBytes > this.limits.maxDirectoryBytes) throw directoryError(this.limits);
       const toc = isToc(name);
-      if (file.originalSize === undefined) this.hasDescriptor = true;
-      else {
+      if (file.originalSize !== undefined) {
         entry.size = file.size;
         entry.originalSize = file.originalSize;
         // Declared sizes refuse an archive before its data is read; actual bytes are counted below.

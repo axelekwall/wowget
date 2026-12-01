@@ -2,7 +2,7 @@ import { Zip, ZipPassThrough, zipSync } from "fflate";
 import { describe, expect, test } from "vite-plus/test";
 import { CachedHttp, type FetchFn } from "../src/http.ts";
 import { normaliseName, parseRegistry } from "../src/registry.ts";
-import { extractAddons, folderSupportsFlavor, ZIP_LIMITS } from "../src/registry-check/addons.ts";
+import { extractAddons, folderSupportsFlavor, ZIP_LIMITS, ZipReader } from "../src/registry-check/addons.ts";
 import { checkEntry, disabledReason } from "../src/registry-check/check.ts";
 import { DOWNLOAD_LIMITS, downloadZip } from "../src/registry-check/download.ts";
 import { fakeFetch, json } from "./helpers/fetch.ts";
@@ -197,6 +197,78 @@ describe("zip limits", () => {
     expect(folder!.files.get("Foo.toc")).toEqual(text("\uFEFF## Interface: 11507\r\n## Interface-Cata: 40402\n"));
     expect(folderSupportsFlavor(folder!, "cata")).toBe("yes");
     expect(folderSupportsFlavor(folder!, "classic")).toBe("yes");
+  });
+
+  test("find ## Interface lines wherever the chunks split them, among many short lines", () => {
+    const toc = `\uFEFF## Interface: 11507\r\n${"\n#a\n".repeat(20_000)}##\tINTERFACE-Cata: 40402\n## Title: Foo\n`;
+    const zip = zipSync({ "Foo/Foo.toc": [text(toc), { level: 0 }] });
+    for (const size of [1, 7, 64]) {
+      const reader = new ZipReader();
+      for (let i = 0; i < zip.length; i += size) reader.push(zip.subarray(i, i + size));
+      expect(new TextDecoder().decode(reader.end().get("Foo/Foo.toc"))).toBe(
+        "## Interface: 11507\r\n##\tINTERFACE-Cata: 40402\n",
+      );
+    }
+  });
+
+  test("read the central directory from the kept tail of a long stream", () => {
+    const zip = zipSync({
+      "Foo/Foo.toc": text("## Interface: 11507\n"),
+      "Foo/big.lua": crypto.getRandomValues(new Uint8Array(20_000)),
+    });
+    const reader = new ZipReader({ ...ZIP_LIMITS, maxDirectoryBytes: 512 });
+    for (let i = 0; i < zip.length; i += 100) reader.push(zip.subarray(i, i + 100));
+    expect([...reader.end().keys()]).toEqual(["Foo/Foo.toc", "Foo/big.lua"]);
+  });
+
+  test("refuse entry names past the directory limit before the stream ends", () => {
+    const names = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`${"x".repeat(100)}/${i}.lua`, text("")]));
+    const reader = new ZipReader({ ...ZIP_LIMITS, maxDirectoryBytes: 1024 });
+    expect(() => reader.push(zipSync(names))).toThrow(
+      expect.objectContaining({ code: "zip", message: expect.stringContaining("central directory is larger") }),
+    );
+  });
+
+  test("refuse a central directory entry that points into another entry's data", () => {
+    const header = (signature: number, length: number, name: Uint8Array) => {
+      const out = new Uint8Array(length + name.length);
+      new DataView(out.buffer).setUint32(0, signature, true);
+      out.set(name, length);
+      return { out, view: new DataView(out.buffer) };
+    };
+    const local = (name: string, data: Uint8Array) => {
+      const { out, view } = header(0x04034b50, 30, text(name));
+      view.setUint16(4, 20, true);
+      view.setUint32(18, data.length, true);
+      view.setUint32(22, data.length, true);
+      view.setUint16(26, text(name).length, true);
+      return new Uint8Array([...out, ...data]);
+    };
+    const central = (name: string, size: number, offset: number) => {
+      const { out, view } = header(0x02014b50, 46, text(name));
+      view.setUint32(20, size, true);
+      view.setUint32(24, size, true);
+      view.setUint16(28, text(name).length, true);
+      view.setUint32(42, offset, true);
+      return out;
+    };
+    // The client would install the hidden Foo.toc; a stream sees only the decoy after pad.bin.
+    const hiddenToc = text("## Interface: 110000\n#\n");
+    const hidden = local("Foo/Foo.toc", hiddenToc);
+    const pad = local("pad.bin", hidden);
+    const decoy = local("Foo/Foo.toc", text("## Interface: 11507\n##\n"));
+    const directory = new Uint8Array([
+      ...central("pad.bin", hidden.length, 0),
+      ...central("Foo/Foo.toc", hiddenToc.length, 30 + "pad.bin".length),
+    ]);
+    const { out: end, view } = header(0x06054b50, 22, new Uint8Array(0));
+    view.setUint16(8, 2, true);
+    view.setUint16(10, 2, true);
+    view.setUint32(12, directory.length, true);
+    view.setUint32(16, pad.length + decoy.length, true);
+    expect(() => extractAddons(new Uint8Array([...pad, ...decoy, ...directory, ...end]))).toThrow(
+      expect.objectContaining({ code: "zip", message: expect.stringContaining("Foo/Foo.toc overlaps pad.bin") }),
+    );
   });
 
   test("refuse a zip whose local headers and central directory disagree", () => {
