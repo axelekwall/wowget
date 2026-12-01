@@ -132,6 +132,25 @@ InModuleScope Wowget {
                 $entry.Targets | Should -Be @('era')
                 (Read-WowgetMarker ([System.IO.Path]::Combine($paths.era, 'Addon'))).Marker.ReleaseId | Should -Be 'v2'
             }
+
+            It 'puts the hand-installed folders back and leaves the manifest alone when saving it fails' {
+                $paths = New-WgManifest $dirs ([ordered]@{ era = 'classic' })
+                $folder = New-WgAddonFolder $paths.era 'Addon' "## X-GitHub: o/addon`n## Version: 1`n"
+                Add-WgRelease -Source 'github:o/addon' -ReleaseId 'v2' | Out-Null
+                $before = Read-WowgetText $dirs.Manifest
+                $changed = "$before`n"
+                $o = New-WgOptions $dirs
+                # Another program edits the manifest while the release is installed, so the save is refused.
+                $o.OnEvent = { param($e) if ($e.type -eq 'done') { [System.IO.File]::WriteAllText($dirs.Manifest, $changed) } }.GetNewClosure()
+                $r = Invoke-WowgetReconcile -Options $o -Adopt
+                $r.addons[0].status | Should -Be 'error'
+                $r.addons[0].error | Should -Match 'changed while wowget was running'
+                Read-WowgetText $dirs.Manifest | Should -BeExactly $changed
+                (Read-WowgetManifest $dirs.Manifest).Addons.Count | Should -Be 0
+                Get-WgFolders $paths.era | Should -Be @('Addon')
+                (Read-WowgetMarker $folder).Status | Should -Be 'none'
+                [System.IO.File]::ReadAllText([System.IO.Path]::Combine($folder, 'Addon.toc')) | Should -Match 'Version: 1'
+            }
         }
 
         Describe 'reconcile with an existing entry' {
