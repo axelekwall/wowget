@@ -321,10 +321,11 @@ function ConvertTo-WowgetTargetError {
     return $ex
 }
 
-# Removes what an install did on one target and puts back the folders it replaced.
+# Removes what an install did on one target and puts back the folders it replaced. For a removal there
+# is nothing installed to remove, and the folders put back are the removed ones.
 function Undo-WowgetInstall {
-    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Done)
-    [void](Uninstall-WowgetAddon -TargetDir $Done.Target.Path -Addon $Name)
+    param([Parameter(Mandatory)]$Done)
+    [void](Uninstall-WowgetAddon -TargetDir $Done.Target.Path -Addon $Done.Addon)
     if ($Done.OldDir) {
         $unrestored = foreach ($path in [System.IO.Directory]::GetDirectories($Done.OldDir)) {
             $folder = [System.IO.Path]::GetFileName($path)
@@ -342,9 +343,9 @@ function Invoke-WowgetUndo {
     for ($i = $Done.Count - 1; $i -ge 0; $i--) {
         $d = $Done[$i]
         try {
-            Undo-WowgetInstall $Name $d
+            Undo-WowgetInstall $d
         } catch {
-            $kept = if ($d.OldDir) { "; the replaced folders are in $($d.OldDir)" } else { '' }
+            $kept = if ($d.OldDir) { "; the previous folders are in $($d.OldDir)" } else { '' }
             $failed.Add("$($d.Target.Name): $(Get-WowgetErrorMessage $_)$kept")
         }
     }
@@ -356,34 +357,50 @@ function Invoke-WowgetUndo {
     throw $ex
 }
 
+# Runs $Step for each of $Items, then $Commit. Each step changes one target and returns a done record
+# (Addon, Target, OldDir with the folders it replaced or removed, kept until the end), or nothing when it
+# changed nothing. When a step or the commit fails, every done step is undone in reverse and the failure
+# is rethrown. Otherwise the kept folders are deleted and the records are returned with LeftoverDir set
+# for those that could not be.
+function Invoke-WowgetUntilCommitted {
+    param([Parameter(Mandatory)][string]$Name, [object[]]$Items = @(), [Parameter(Mandatory)][scriptblock]$Step, [scriptblock]$Commit, [string]$What = 'install')
+    $wgDone = [System.Collections.Generic.List[object]]::new()
+    try {
+        foreach ($wgItem in $Items) {
+            foreach ($wgRecord in @(& $Step $wgItem)) { if ($null -ne $wgRecord) { $wgDone.Add($wgRecord) } }
+        }
+        if ($Commit) { & $Commit }
+    } catch {
+        Invoke-WowgetUndo -Name $Name -Done $wgDone.ToArray() -Failure $_ -What $What
+    }
+    foreach ($wgRecord in $wgDone) {
+        $wgLeftover = $null
+        if ($wgRecord.OldDir -and -not (Remove-WowgetBestEffort $wgRecord.OldDir)) { $wgLeftover = $wgRecord.OldDir }
+        $wgRecord | Add-Member -NotePropertyName LeftoverDir -NotePropertyValue $wgLeftover -Force
+    }
+    return $wgDone.ToArray()
+}
+
 # Installs $Rows with the replaced folders kept, runs $Commit, and undoes every install when an
 # install or the commit fails. Returns the done records (Target, OldDir, Installed, Resolved, Previous).
 function Invoke-WowgetInstallAll {
     param([Parameter(Mandatory)]$Ctx, [Parameter(Mandatory)][string]$Name, [object[]]$Rows = @(), [scriptblock]$Resolve, [scriptblock]$Commit, [string]$What = 'install')
-    $done = [System.Collections.Generic.List[object]]::new()
-    try {
-        foreach ($row in $Rows) {
-            try {
-                $markers = Get-WowgetContextMarkers $Ctx $row.Target
-                $previous = Get-WowgetInstall $markers $Name
-                $resolved = & $Resolve $row
-                $installed = Install-WowgetRow $Ctx $row $resolved -KeepOld
-                $done.Add([pscustomobject]@{ Target = $row.Target; OldDir = $installed.OldDir; Installed = $installed; Resolved = $resolved; Previous = $previous })
-            } catch {
-                if ($Rows.Count -gt 1) { throw (ConvertTo-WowgetTargetError $row.Target.Name $_) }
-                throw
-            }
+    $wgInstallCtx = $Ctx
+    $wgInstallName = $Name
+    $wgInstallResolve = $Resolve
+    $wgInstallMany = $Rows.Count -gt 1
+    return Invoke-WowgetUntilCommitted -Name $Name -Items $Rows -Commit $Commit -What $What -Step {
+        param($row)
+        try {
+            $previous = Get-WowgetInstall (Get-WowgetContextMarkers $wgInstallCtx $row.Target) $wgInstallName
+            $resolved = & $wgInstallResolve $row
+            $installed = Install-WowgetRow $wgInstallCtx $row $resolved -KeepOld
+            [pscustomobject]@{ Addon = $wgInstallName; Target = $row.Target; OldDir = $installed.OldDir; Installed = $installed; Resolved = $resolved; Previous = $previous }
+        } catch {
+            if ($wgInstallMany) { throw (ConvertTo-WowgetTargetError $row.Target.Name $_) }
+            throw
         }
-        if ($Commit) { & $Commit }
-    } catch {
-        Invoke-WowgetUndo -Name $Name -Done $done.ToArray() -Failure $_ -What $What
     }
-    foreach ($d in $done) {
-        $leftover = $null
-        if ($d.OldDir -and -not (Remove-WowgetBestEffort $d.OldDir)) { $leftover = $d.OldDir }
-        $d | Add-Member -NotePropertyName LeftoverDir -NotePropertyValue $leftover
-    }
-    return $done.ToArray()
 }
 
 function Add-WowgetOptionalField {
@@ -579,27 +596,30 @@ function ConvertTo-WowgetRemoveEntry {
     return [pscustomobject]$fields
 }
 
-# Names what was already uninstalled in an error that stops a removal before the manifest is written.
-function ConvertTo-WowgetStoppedError {
-    param($ErrorRecord, [object[]]$Done = @())
-    $ex = Get-WowgetException $ErrorRecord
-    $uninstalled = @($Done | Where-Object { $_.wasInstalled } | ForEach-Object { "$($_.name) from $($_.target)" })
-    if ($uninstalled.Count -eq 0) { return $ex }
-    $code = if ($ex -is [WowgetError]) { $ex.Code } else { 'io' }
-    return New-WowgetError $code "$($ex.Message) Already uninstalled: $($uninstalled -join ', '); the manifest was not changed."
-}
-
-# Uninstalls from a located target. Markers on a target not on this machine cannot be reached; they stay,
-# and doctor there reports them as orphaned.
+# Uninstalls from a located target, keeping the removed folders in OldDir. Markers on a target not on
+# this machine cannot be reached; they stay, and doctor there reports them as orphaned.
 function Uninstall-WowgetFromTarget {
     param([Parameter(Mandatory)]$Target, [Parameter(Mandatory)][string]$Addon, [hashtable]$Options)
-    if ($null -ne $Target.Path) { return Uninstall-WowgetAddon -TargetDir $Target.Path -Addon $Addon }
+    if ($null -ne $Target.Path) { return Uninstall-WowgetAddon -TargetDir $Target.Path -Addon $Addon -KeepOld }
     Send-WowgetEvent $Options @{ type = 'target:absent'; target = $Target.Name; message = "target `"$($Target.Name)`" is not on this machine; folders of $Addon there were not touched" }
-    return [pscustomobject]@{ Addon = $Addon; RemovedFolders = [string[]]@(); WasInstalled = $false; LeftoverDir = $null }
+    return [pscustomobject]@{ Addon = $Addon; RemovedFolders = [string[]]@(); WasInstalled = $false; LeftoverDir = $null; OldDir = $null }
+}
+
+# A done record for Invoke-WowgetUntilCommitted from a kept uninstall, or nothing when nothing was removed.
+function ConvertTo-WowgetRemovalRecord {
+    param([Parameter(Mandatory)]$Target, [Parameter(Mandatory)]$Result)
+    if ($Result.OldDir) { return [pscustomobject]@{ Addon = $Result.Addon; Target = $Target; OldDir = $Result.OldDir; Result = $Result } }
+}
+
+# Moves the kept folders' leftover directories onto the uninstall results the entries are built from.
+function Set-WowgetRemovalLeftovers {
+    param([object[]]$Done = @())
+    foreach ($d in $Done) { $d.Result.LeftoverDir = $d.LeftoverDir }
 }
 
 # Uninstalls everything wowget installed on the target, then removes it from the manifest. The manifest
-# edit is computed and checked first, so an edit that cannot be made uninstalls nothing.
+# edit is computed and checked first, so an edit that cannot be made uninstalls nothing, and the removed
+# folders are kept until the manifest is saved, so a later failure puts them all back.
 function Invoke-WowgetTargetRemove {
     param([Parameter(Mandatory)][hashtable]$Options, [Parameter(Mandatory)][string]$Name)
     $read = Read-WowgetManifestText $Options.ManifestPath
@@ -619,23 +639,26 @@ function Invoke-WowgetTargetRemove {
             if ($null -ne $other.Path -and (Test-WowgetSamePath (Resolve-WowgetRealDir $other.Path) $real)) { $shared = $true }
         }
     }
-    $addons = [System.Collections.Generic.List[object]]::new()
-    try {
-        $names = @()
-        if ($shared) { $names = @() }
-        elseif ($null -ne $located.Path) { $names = Get-WowgetMarkedAddons (Get-WowgetTargetMarkers $located.Path) }
-        else { Send-WowgetEvent $Options @{ type = 'target:absent'; target = $target.Name; message = "target `"$($target.Name)`" is not on this machine; its addon folders there were not touched" } }
-        foreach ($markerName in (Get-WowgetSortedByName @($names | ForEach-Object { [pscustomobject]@{ Name = $_ } }) | ForEach-Object Name)) {
-            $entry = Find-WowgetAddon $manifest $markerName
-            $addonName = if ($entry) { $entry.Name } else { $markerName }
-            $result = Uninstall-WowgetAddon -TargetDir $located.Path -Addon $addonName
-            $addons.Add((ConvertTo-WowgetRemoveEntry $addonName $target.Name $result))
-        }
-        [void](Save-WowgetManifest $Options.ManifestPath $read.Text $plan.Manifest)
-    } catch {
-        throw (ConvertTo-WowgetStoppedError $_ $addons.ToArray())
+    $names = @()
+    if ($shared) { $names = @() }
+    elseif ($null -ne $located.Path) { $names = Get-WowgetMarkedAddons (Get-WowgetTargetMarkers $located.Path) }
+    else { Send-WowgetEvent $Options @{ type = 'target:absent'; target = $target.Name; message = "target `"$($target.Name)`" is not on this machine; its addon folders there were not touched" } }
+    $markerNames = @(Get-WowgetSortedByName @($names | ForEach-Object { [pscustomobject]@{ Name = $_ } }) | ForEach-Object Name)
+    $results = [System.Collections.Generic.List[object]]::new()
+    $manifestPath = $Options.ManifestPath
+    $text = $read.Text
+    $done = Invoke-WowgetUntilCommitted -Name "target `"$($target.Name)`"" -Items $markerNames -What 'removal' -Step {
+        param($markerName)
+        $known = Find-WowgetAddon $manifest $markerName
+        $result = Uninstall-WowgetAddon -TargetDir $located.Path -Addon $(if ($known) { $known.Name } else { $markerName }) -KeepOld
+        $results.Add($result)
+        ConvertTo-WowgetRemovalRecord $located $result
+    } -Commit {
+        [void](Save-WowgetManifest $manifestPath $text $plan.Manifest)
     }
-    return New-WowgetResult ([ordered]@{ name = $target.Name; removedAddons = [string[]]@($plan.RemovedAddons); addons = $addons.ToArray() })
+    Set-WowgetRemovalLeftovers $done
+    $addons = @($results | ForEach-Object { ConvertTo-WowgetRemoveEntry $_.Addon $target.Name $_ })
+    return New-WowgetResult ([ordered]@{ name = $target.Name; removedAddons = [string[]]@($plan.RemovedAddons); addons = $addons })
 }
 
 # add
@@ -783,19 +806,25 @@ function Invoke-WowgetRemove {
     Assert-WowgetDistinctDirs $all $Options.ManifestPath
     # Without a filter every target is checked, so installs left behind by a hand edit go too.
     $targets = Get-WowgetSortedByName @($all | Where-Object { -not $filtered -or $dropped -ccontains $_.Name })
-    $addons = [System.Collections.Generic.List[object]]::new()
-    try {
-        foreach ($target in $targets) {
-            $result = Uninstall-WowgetFromTarget $target $entry.Name $Options
-            if ($filtered -or $on -ccontains $target.Name -or $result.WasInstalled) { $addons.Add((ConvertTo-WowgetRemoveEntry $entry.Name $target.Name $result)) }
-        }
-        [void](Save-WowgetManifest $Options.ManifestPath $read.Text $next)
-    } catch {
-        throw (ConvertTo-WowgetStoppedError $_ $addons.ToArray())
+    # Removed folders are kept until the manifest is saved, so a later failure puts them all back.
+    $results = [System.Collections.Generic.List[object]]::new()
+    $manifestPath = $Options.ManifestPath
+    $text = $read.Text
+    $done = Invoke-WowgetUntilCommitted -Name $entry.Name -Items $targets -What 'removal' -Step {
+        param($target)
+        $result = Uninstall-WowgetFromTarget $target $entry.Name $Options
+        $results.Add([pscustomobject]@{ Target = $target.Name; Result = $result })
+        ConvertTo-WowgetRemovalRecord $target $result
+    } -Commit {
+        [void](Save-WowgetManifest $manifestPath $text $next)
+    }
+    Set-WowgetRemovalLeftovers $done
+    $addons = foreach ($r in $results) {
+        if ($filtered -or $on -ccontains $r.Target -or $r.Result.WasInstalled) { ConvertTo-WowgetRemoveEntry $entry.Name $r.Target $r.Result }
     }
     $fields = [ordered]@{ name = $entry.Name; removedEntry = ($remaining.Count -eq 0) }
     if ($remaining.Count) { $fields['remainingTargets'] = [string[]]$remaining }
-    $fields['addons'] = $addons.ToArray()
+    $fields['addons'] = @($addons)
     return New-WowgetResult $fields
 }
 
@@ -907,6 +936,39 @@ function Update-WowgetRow {
     return ConvertTo-WowgetInstalledEntry $Ids 'updated' $installed $Resolved $Install
 }
 
+# Installs the pending update rows of one addon on all their targets or on none: a target that failed its
+# checks stops them all, a failed install undoes the others, and each of the addon's rows then reports
+# that error. Sets the Entry of each plan.
+function Update-WowgetAddonRows {
+    param([Parameter(Mandatory)]$Ctx, [Parameter(Mandatory)][object[]]$Plans)
+    $byTarget = @{}
+    foreach ($p in $Plans) { $byTarget[$p.Row.Target.Name] = $p }
+    $addonName = $Plans[0].Row.Entry.Name
+    try {
+        $failed = $Plans | Where-Object { $null -ne $_.Failure } | Select-Object -First 1
+        if ($failed) {
+            if ($Plans.Count -gt 1) { throw (ConvertTo-WowgetTargetError $failed.Row.Target.Name $failed.Failure) }
+            throw $failed.Failure
+        }
+        $done = Invoke-WowgetInstallAll -Ctx $Ctx -Name $addonName -Rows @($Plans | ForEach-Object Row) -What 'update' -Resolve { param($row) $byTarget[$row.Target.Name].Resolved }
+    } catch {
+        $message = Get-WowgetErrorMessage $_
+        foreach ($p in $Plans) {
+            # Read again when next needed: an undo changed the folders, and a failed read may fail again.
+            $Ctx.MarkerCache.Remove($p.Row.Target.Name)
+            $p.Entry = [pscustomobject]($p.Ids + [ordered]@{ status = 'error'; error = $message })
+        }
+        return
+    }
+    Invoke-WowgetCachePrune $Ctx $addonName
+    foreach ($d in $done) {
+        $p = $byTarget[$d.Target.Name]
+        $d.Installed.LeftoverDir = $d.LeftoverDir
+        $status = if (-not $p.Install) { 'installed' } elseif (Test-WowgetCurrent $p.Install $p.Row.Entry $p.Resolved) { 'repaired' } else { 'updated' }
+        $p.Entry = ConvertTo-WowgetInstalledEntry $p.Ids $status $d.Installed $p.Resolved $p.Install
+    }
+}
+
 function Invoke-WowgetUpdate {
     param([Parameter(Mandatory)][hashtable]$Options, [string[]]$Names = @())
     $ctx = New-WowgetContext $Options
@@ -932,27 +994,42 @@ function Invoke-WowgetUpdate {
         if ($pinned) { $atPin[(Get-WowgetRowId $row)] = $pinned }
     }
     Resolve-WowgetRows $ctx @($rows | Where-Object { -not $atPin.ContainsKey((Get-WowgetRowId $_)) })
-    $addons = foreach ($row in $rows) {
+    # Every row is checked before anything is installed. A row that fails to resolve reports its error
+    # without holding back the addon's other targets; a row whose markers cannot be read fails the addon.
+    $plans = foreach ($row in $rows) {
         $ids = [ordered]@{ name = $row.Entry.Name; target = $row.Target.Name }
+        $plan = [pscustomobject]@{ Row = $row; Ids = $ids; Resolved = $null; Install = $null; Entry = $null; Failure = $null }
         $pinned = $atPin[(Get-WowgetRowId $row)]
-        if ($pinned) { [pscustomobject]($ids + [ordered]@{ status = 'current'; version = (Get-WowgetInstallVersion $pinned) }); continue }
+        if ($pinned) { $plan.Entry = [pscustomobject]($ids + [ordered]@{ status = 'current'; version = (Get-WowgetInstallVersion $pinned) }); $plan; continue }
         try {
             $resolved = Get-WowgetResolved $ctx $row
+        } catch {
+            $plan.Entry = [pscustomobject]($ids + [ordered]@{ status = 'error'; error = (Get-WowgetErrorMessage $_) })
+            $plan
+            continue
+        }
+        try {
             $markers = Get-WowgetContextMarkers $ctx $row.Target
             $install = Get-WowgetInstall $markers $row.Entry.Name
             $intact = $install -and @(Get-WowgetMissingFolders $markers $install).Count -eq 0
             if ($intact -and (Test-WowgetCurrent $install $row.Entry $resolved)) {
                 $fields = [ordered]@{} + $ids
                 Add-WowgetOptionalField $fields 'note' $resolved.Note
-                [pscustomobject]($fields + [ordered]@{ status = 'current'; version = $resolved.Version })
-                continue
+                $plan.Entry = [pscustomobject]($fields + [ordered]@{ status = 'current'; version = $resolved.Version })
+            } else {
+                $plan.Resolved = $resolved
+                $plan.Install = $install
             }
-            Update-WowgetRow $ctx $row $resolved $install $ids
         } catch {
-            [pscustomobject]($ids + [ordered]@{ status = 'error'; error = (Get-WowgetErrorMessage $_) })
+            $plan.Resolved = $resolved
+            $plan.Failure = $_
         }
+        $plan
     }
-    return New-WowgetResult ([ordered]@{ addons = @($addons) })
+    $plans = @($plans)
+    $pending = @($plans | Where-Object { $null -eq $_.Entry })
+    foreach ($group in @($pending | Group-Object { $_.Row.Entry.Name.ToLowerInvariant() })) { Update-WowgetAddonRows $ctx @($group.Group) }
+    return New-WowgetResult ([ordered]@{ addons = @($plans | ForEach-Object Entry) })
 }
 
 # Installs every manifest addon without an install and reinstalls those with missing folders; the rest
