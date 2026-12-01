@@ -46,6 +46,9 @@ and the service's registry check uses the same rules (`service/src/flavor.ts`).
   stem, or base name before a flavor suffix, equals the directory name. Look
   at the top level first; if the top level is a single directory that is not
   an addon folder, descend one level. Error if nothing qualifies.
+- A zip holds at most 50,000 entries and unpacks to at most 1 GiB, checked
+  before anything is written and again while extracting (SPEC-POWERSHELL.md,
+  "Installer"). The service's registry check applies the same limits.
 
 ## Installer
 
@@ -67,7 +70,8 @@ rows, are in SPEC-POWERSHELL.md, "Installer". The rules behind them:
 5. Swap: each existing folder is renamed into a `.wowget-old-<random>`
    directory and the new one renamed in. If any rename fails, the old folders
    are moved back before the error is raised; a folder that cannot be moved
-   back stays in the old directory, which the error names. Folders of the
+   back stays in the old directory, which the error names and a recovery note
+   marks (SPEC-POWERSHELL.md, "Installer"). Folders of the
    previous install that are not in the new set are removed after success.
 
 Uninstall removes the addon's folders that it still owns. Missing folders are

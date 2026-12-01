@@ -96,6 +96,9 @@ runs on every target.
 | `list [--target T]...` | One row per (addon, target) the addon belongs to, sorted by addon name then target name: name, target, version, status, source. No network. |
 | `outdated`, `update [name...]`, `install` | One row per (addon, target), each with its own status and error. Targets of the same flavor share one lookup. A `url:` source serves one file whatever the flavor, so all its targets share one download rather than racing onto the same cache file. |
 
+A command that changes several targets, or targets and the manifest, changes
+all of them or none: SPEC-POWERSHELL.md, "Installer".
+
 Result objects carry `target` on every row. `--json` keeps the same shape with
 rows in an array. `-t` is short for `--target`; which commands take it is in
 the README and `wowget --help`.

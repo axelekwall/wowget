@@ -18,6 +18,12 @@ an MVP with GitHub and URL sources, WoWInterface, `reconcile`, `rollback` and
 several targets, `pin`, `search` with the registry, and a terminal UI that the
 rewrite retired. CurseForge and Wago were dropped (see below).
 
+The 1.0.x patch releases since then bound every download and zip, key the
+download cache by source, make commands that change several targets change
+all or none, keep recovery copies and a journal of interrupted operations
+that `doctor` reports, and let a fork deploy its own service and publish its
+own releases without code changes.
+
 ## What is next
 
 - **Service phase 3b** ([SPEC-SERVICE.md](SPEC-SERVICE.md), "Phases"): the
