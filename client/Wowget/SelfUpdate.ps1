@@ -4,6 +4,7 @@
 # Install root layout: app/<version>/ (this module is app/<version>/Wowget), runtime/<version>/, and
 # "current" holding "<app version> <runtime version>", which the launchers read.
 
+# The GitHub repository releases come from. build-release.ps1 replaces it with the release's own.
 $script:ReleaseRepo = 'axelekwall/wowget'
 $script:ReleaseHosts = @('github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com')
 

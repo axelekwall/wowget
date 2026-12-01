@@ -123,11 +123,14 @@ function Get-WowgetGameDirCandidates {
     }
 }
 
+# The service without WOWGET_API_URL. build-release.ps1 replaces it with the release's service.
+$script:DefaultApiUrl = 'https://wowget.axelekwall.se'
+
 # The service base URL, or 'off' when WOWGET_API_URL=off.
 function Get-WowgetApiUrl {
     param([hashtable]$Env = (Get-WowgetProcessEnv))
     $value = Get-WowgetEnvValue $Env 'WOWGET_API_URL'
-    if (-not $value) { return 'https://wowget.axelekwall.se' }
+    if (-not $value) { return $script:DefaultApiUrl }
     if ($value -eq 'off') { return 'off' }
     return $value.TrimEnd('/')
 }

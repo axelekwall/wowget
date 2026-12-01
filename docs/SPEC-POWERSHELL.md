@@ -74,8 +74,14 @@ LICENSE, THIRD-PARTY-NOTICES.txt
 `client/build-release.ps1 -Version <v> -RegistryJson <file>` builds the zip,
 its `.sha256` and `.sig`, and the installers with the public key filled in.
 `registry.json` is the file passed, a `/v1/registry` document; the release
-workflow fetches it from the service. The launchers ship in the verified zip so
-that the installers stay small and carry no copy of them.
+workflow fetches it from the service. Two more values are filled into the
+module and the installers, both upstream's by default. `-ReleaseRepo
+<owner/name>` is the GitHub repository self-update and the installers
+download releases from, and where the registry suggestion link opens an
+issue. `-ServiceUrl <https origin>` is the default service. The release
+workflow passes the repository it runs in and the service at the repository
+variable `WOWGET_DOMAIN`. The launchers ship
+in the verified zip so that the installers stay small and carry no copy of them.
 
 The release also publishes `wowget-<version>.zip.sha256`,
 `wowget-<version>.zip.sig`, `install.ps1`, `install.sh`, `uninstall.ps1` and
@@ -124,6 +130,15 @@ push code to clients:
 - Replacing the key needs a release signed with the old key that carries the
   new one.
 - `ECDsa` is built into .NET, so verification needs nothing extra.
+- A fork publishes its own releases with its own key pair: its public key in
+  `client/release-public-key.txt`, the only file it changes, and the private
+  key as its `WOWGET_SIGNING_KEY` secret. Its releases follow its own
+  repository. Its clients ask the service at `WOWGET_DOMAIN` (upstream's when unset) for
+  the latest version, so a fork that ships releases runs its own service
+  (SPEC-SERVICE.md, "Repository and deployment") and sets its `RELEASE_KEY`
+  as `WOWGET_RELEASE_KEY`; the release workflow refuses a fork's release
+  without `WOWGET_DOMAIN`. Registry suggestions open issues in the fork, so it
+  enables Issues.
 
 ### Layout on disk
 
@@ -357,9 +372,10 @@ Rules carried over from the Bun client:
   `source` or `flavor` for that row, anything else to `network`. A per-item
   `not_found` or `bad_request` (an unknown repository or pin) is also `source`
   for that row, since it says nothing about the network.
-- `Http.ps1` is the only file that calls `Invoke-WebRequest`. Tests replace
-  it with a fake through a module-scoped variable, the same role `fakeFetch`
-  plays today.
+- `Http.ps1` is the only file that makes HTTP requests, through
+  `System.Net.Http.HttpClient` (see "Sources" for the limits it enforces).
+  Tests replace it with a fake through a module-scoped variable, the same
+  role `fakeFetch` plays today; the fake's bodies still pass the byte limits.
 - No `Add-Type` with C# source: it compiles an unsigned DLL at run time, which
   Smart App Control may block. Use cmdlets and existing .NET types only.
 - File writes use .NET (`[IO.File]::WriteAllText` with UTF-8 without BOM) and
@@ -379,7 +395,7 @@ Rules carried over from the Bun client:
 | Machine state (device sync metadata, target ID map, contribution setting, operation receipts, lock file) | `%LOCALAPPDATA%\wowget\state\` | `~/Library/Application Support/wowget/` | `$XDG_STATE_HOME/wowget/` | `WOWGET_STATE_DIR` |
 | Cache | `%LOCALAPPDATA%\wowget\cache\` | `~/Library/Caches/wowget/` | `$XDG_CACHE_HOME/wowget/` | `WOWGET_CACHE_DIR` |
 | Game directory | as SPEC-TARGETS-WINDOWS.md | | | `WOWGET_GAME_DIR`, `--game-dir` |
-| Service | `https://wowget.axelekwall.se` | | | `WOWGET_API_URL` |
+| Service | `https://wowget.axelekwall.se` (the release's, see "Release artifact") | | | `WOWGET_API_URL` |
 
 The machine state directory holds `sync.json` (enrollment, the map from
 manifest target names to opaque device-local target IDs, the last report
@@ -511,8 +527,17 @@ url: sources write the cache.
   `release-assets.githubusercontent.com`, `cdn.wowinterface.com` (the exact
   list is fixed in phase 0 from real responses). Anything else is a `source`
   error, and nothing is downloaded.
-- Downloads follow redirects by hand (`-MaximumRedirection 0`, at most 5
+- Downloads follow redirects by hand (no automatic redirects, at most 5
   hops), and every hop must be `https` on an allowed host.
+- Every request is bounded. Connecting and receiving the response headers
+  take at most 30 seconds, and reading the body may go at most 120 seconds
+  without data. The whole request has a deadline: 300 seconds for API
+  calls, 1800 seconds for downloads (a 110 MB runtime archive at about
+  0.5 Mbit/s). Bodies are counted while they are read, so a missing or wrong
+  `Content-Length` changes nothing: API responses stop at 16 MiB, downloads
+  (addon zips, `url:` files, runtime archives) at 256 MiB, and a declared
+  `Content-Length` over the limit fails before reading. Each is a `network`
+  error, and a partly written download is deleted.
 - The client verifies the `sha256` or `md5` the service returns, as today.
   When the service returns neither, the client records the SHA-256 it
   computed.
@@ -531,7 +556,14 @@ The steps of SPEC-MVP.md, "Installer", with markers in place of state rows:
 
 1. Download into `<cache>/<addon>/<releaseId>/<filename>`, verify.
 2. Extract into `<AddOns>/.wowget-tmp-<random>/` with
-   `System.IO.Compression.ZipFile`, rejecting absolute paths and `..`.
+   `System.IO.Compression.ZipFile`, rejecting absolute paths and `..`. A zip
+   may hold at most 50,000 entries and unpack to at most 1 GiB: both are
+   checked on what the archive declares before anything is written (the
+   entry count from its end record, before the entries are loaded), and
+   the unpacked size again on the bytes read while extracting. Either is a
+   `zip` error; the file being written is deleted and the temporary
+   directory removed. The readability check before the checksums reads every
+   entry under the same limits.
 3. Normalise to addon folders (unchanged rules).
 4. Flavor check per folder unless the service returned `flavorVerified`.
 5. Ownership check through markers.
@@ -564,7 +596,7 @@ client's, except:
 | `list` | Reads markers. |
 | `outdated`, `update`, `install` | One `/v1/resolve` request per batch instead of per-addon lookups. |
 | `pin`, `unpin`, `rollback` | Pins in the manifest as today; rollback reinstalls `previous` from the cache. `pin <name>` without a release on an install whose marker says `releaseId: "unknown"` is a `usage` error asking for a release or an `update` first. |
-| `search` | `GET /v1/search`. `--github` stays. `--refresh` is accepted and ignored with a note, since the catalogue lives on the service. `--limit` is at most 50, the service's cap; more is a `usage` error. Rows are marked `inManifest` by comparing sources case-insensitively, as today. |
+| `search` | `GET /v1/search`. `--github` stays. `--refresh` is removed, since the catalogue lives on the service; passing it is an unknown-option `usage` error. `--limit` is at most 50, the service's cap; more is a `usage` error. Rows are marked `inManifest` by comparing sources case-insensitively, as today. |
 | `suggest [name...]` | Until the service's suggestion queue exists (service phase 3b), opens the prefilled GitHub issue of SPEC-REGISTRY-SUGGEST.md, which the maintainer now handles by hand (the issue-to-pull-request workflow retired in service phase 3a). Afterwards it sends the manifest addons the registry lacks to `POST /v1/suggestions` and prints the result, with no browser and no GitHub account; `--print` lists what would be sent and sends nothing. |
 | `reconcile [--adopt]` | Unmanaged folders (no marker) are grouped and matched as today: registry `folders`, then TOC IDs (`X-GitHub`, `X-GitHub-Repo`, `X-Repository`, `X-Website`, `X-WoWI-ID`, and the `X-Curse-*` fields that only mark an addon as CurseForge). Matching runs on the device using the registry snapshot and local TOC IDs. Unmanaged folder names stay local, so the old WoWInterface catalogue-based guess is dropped. `--adopt` writes markers. A group with no source whose TOCs carry `X-Curse-*` fields gets `curseforge: true` and shows "CurseForge only". `--adopt` installs the latest release over the folders, as today, so the markers name a real release; it needs the service. The manifest edit is checked before anything is installed, and the hand-installed folders are kept until the manifest is saved: when saving fails, the install is undone and they are put back. |
 | `doctor [--clean]` | Adds marker checks: unparseable markers, an install whose folders disagree, orphaned markers. Keeps the `portable_target` hints. `--clean` prunes the cache. The issue kinds are `invalid_marker`, `marker_mismatch` (folders of one addon whose markers name different releases, sources or folder lists) and `orphan_marker` (with `folders`). `missing_cached_zip` is not reported for `releaseId: "unknown"`, which names no zip. `stale_cache` covers release directories that no marker on a target on this machine names as current or previous. |

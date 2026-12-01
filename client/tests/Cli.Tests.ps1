@@ -30,7 +30,7 @@ InModuleScope Wowget {
             $limit.Err | Should -Match '--limit must be a whole number from 1 to 50'
         }
 
-        It 'prints search results, marking those in the manifest, and notes that --refresh does nothing' {
+        It 'prints search results, marking those in the manifest' {
             [void](New-WowgetManifestFile $dirs.Manifest @(New-WowgetTarget -Name 'era' -Path (New-WgDir $dirs @('era')) -Flavor 'classic'))
             Add-WgRelease -Source 'github:Questie/Questie' -ReleaseId 'v1' | Out-Null
             (Invoke-WgCli $dirs @('add', 'github:Questie/Questie', '--name', 'Questie')).Exit | Should -Be 0
@@ -38,14 +38,13 @@ InModuleScope Wowget {
                 StatusCode = 200
                 Body       = '{"rows":[{"name":"Questie","source":"github:questie/questie","origin":"registry","flavors":{"classic":"yes","mists":"unknown"},"folders":["Questie"],"description":null,"downloads":null,"stars":null,"updatedAt":null,"url":null},{"name":"QuestHelper","source":"wowi:1","origin":"wowi","flavors":{"classic":"yes"},"folders":[],"description":"x","downloads":12,"stars":null,"updatedAt":"2026-01-02T03:04:05Z","url":"https://example.com"}],"warnings":["WoWInterface catalogue unavailable"]}'
             }
-            $r = Invoke-WgCli $dirs @('search', 'ques', '--refresh')
+            $r = Invoke-WgCli $dirs @('search', 'ques')
             $r.Err | Should -Not -Match 'error'
             $r.Exit | Should -Be 0
             $lines = $r.Out.TrimEnd("`n") -split "`n"
             $lines[0] | Should -Match '^\s+NAME\s+SOURCE\s+FLAVORS\s+POPULARITY\s+UPDATED$'
             $lines[1] | Should -Match '^\*\s+Questie\s+github:questie/questie\s+classic mists\?'
             $lines[2] | Should -Match 'QuestHelper\s+wowi:1\s+classic\s+12/month\s+2026-01-02$'
-            $r.Err | Should -Match 'note: --refresh does nothing'
             $r.Err | Should -Match 'warning: WoWInterface catalogue unavailable'
             $j = Invoke-WgCli $dirs @('search', 'ques', '--json')
             $doc = $j.Out | ConvertFrom-Json -AsHashtable
