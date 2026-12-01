@@ -27,8 +27,8 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
 
 - Cloudflare Workers, TypeScript, in `service/` in this repository, deployed
   with the `cf` CLI from `service/cloudflare.config.ts`.
-- **One origin**, `https://wowget.axelekwall.se`, the client's default
-  `WOWGET_API_URL`. The Worker answers it as a Workers Custom Domain on the
+- **One origin**, `https://wowget.axelekwall.se`, the default
+  `WOWGET_API_URL` of upstream's client releases. The Worker answers it as a Workers Custom Domain on the
   maintainer's zone, and routes by path: the API under `/v1`, the public web
   catalogue and dashboard at the root, the admin interface under `/admin`.
   One origin keeps dashboard cookies, the passkey relying party and device
@@ -119,8 +119,10 @@ manages the registry and suggestion queue. The reasons are in PLAN.md,
   change. On a push to `main` it then applies the D1 migrations (`vp run migrate:remote`) and
   deploys the build it checked (`vp run deploy:prebuilt`, `cf deploy --prebuilt --mode
   production`). Pushes queue in one concurrency group, so deployments run in order.
-- `cloudflare.config.ts` serves the Worker on the custom domain `wowget.axelekwall.se` only:
-  `workersDev` and `previewUrls` are off.
+- `cloudflare.config.ts` serves the Worker on its custom domain only (`wowget.axelekwall.se`
+  upstream): `workersDev` and `previewUrls` are off. It reads the account id, the D1 database id
+  and the domain from `CLOUDFLARE_ACCOUNT_ID`, `WOWGET_D1_DATABASE_ID` and `WOWGET_DOMAIN`, and
+  falls back to upstream's for each one that is unset or empty.
 
 ### Deviations in phases 0 to 2
 
@@ -453,6 +455,29 @@ CREATE TABLE audit (
   an audit row with the actor `registry-check`. Each entry's latest result
   (time, outcome, what changed or why it failed) is kept in
   `registry_checks` and shown on the admin pages.
+- **Check limits**: the download is read once, as a stream, so the Worker's
+  memory does not grow with the archive: there is no cap on its size. The
+  same pass computes the SHA-256 and MD5 the source lists and inflates every
+  entry to see that it can be read, keeping only the `## Interface` lines of
+  the `.toc` files (at most 1 MiB of them; some addons keep megabytes of
+  data in other TOC metadata lines) and the last 16 MiB of the archive, from
+  which the central directory is read once the stream ends. A download has
+  120 seconds, body included; running out is an upstream failure that
+  retries and keeps the entry's last values, not a reason to disable it. The
+  zip has the client's limits, at most 50,000 entries and 1 GiB unpacked,
+  checked from the sizes each local header declares and again on the bytes
+  inflated. Entries are inflated in small pieces and stop as soon as one
+  unpacks to more than it declares. The client reads the central directory,
+  so the entries the stream found must match it: same names in the same
+  order, compression and sizes, and each directory entry pointing at the
+  local header the stream read (after a data-descriptor entry, where the
+  stream cannot follow the headers, at least not into another entry). Entry names count against the 16 MiB directory limit as
+  they stream past. Going over a zip limit or a mismatch means
+  the client would refuse the zip or see different files, so it counts as
+  not installing. The exception is an entry that puts its sizes in a data
+  descriptor after its data: a stream finds its end by the next signature,
+  which a file can contain, so a problem reading such an entry is an
+  upstream failure instead.
 - **WoWInterface catalogue**: a scheduled Workflow downloads and projects the
   catalogue fields listed in SPEC-SEARCH.md. Compare against the live D1
   catalogue and stage only changed rows and removed IDs. Apply the staged
@@ -524,13 +549,13 @@ CREATE TABLE audit (
 - Secrets live in Cloudflare and GitHub only. Setting them up is the
   maintainer's job; the repository holds none.
 - One-time setup before the first deployment, by the maintainer:
-  1. `cf d1 create wowget` in `service/`, and the printed id in the `DB`
-     binding of `cloudflare.config.ts` (an id, not a secret).
+  1. `cf d1 create wowget` in `service/`, and the printed id as upstream's
+     database in `deploy-target.ts` (an id, not a secret).
   2. A Cloudflare API token for the account with Workers Scripts edit, D1
      edit, and Workers Routes edit on the zone of the custom domain (Workers
      Custom Domains create its DNS record and certificate). It goes into the
      GitHub secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The account id is also
-     `accountId` in `cloudflare.config.ts`, so local commands pick the account themselves.
+     upstream's account in `deploy-target.ts`, so local commands pick the account themselves.
   3. The first deployment, from `service/` with `cf auth login` or that token:
      `vp run migrate:remote`, then `vp run deploy`. Later pushes to `main`
      deploy by themselves.
@@ -558,6 +583,16 @@ CREATE TABLE audit (
 
   The passkey relying-party ID and allowed origins are Worker configuration,
   not secrets, and are fixed before the first enrollment.
+- A fork deploys to its own Cloudflare account without editing code. It
+  follows the steps above with its own D1 database, token and secrets, but
+  instead of editing `deploy-target.ts` sets the GitHub repository variables `WOWGET_D1_DATABASE_ID` (its
+  database) and `WOWGET_DOMAIN` (a domain on a zone it owns). `service-ci.yml`
+  passes them and the `CLOUDFLARE_ACCOUNT_ID` secret to the build as well as
+  the deployment, since `cf build` saves the account id and `cf deploy
+  --prebuilt` refuses a different one. Local commands against the fork's
+  account need the same three environment variables. The release workflow
+  takes the service from `WOWGET_DOMAIN` too (see SPEC-POWERSHELL.md,
+  "Release signature").
 - Keeping the service code public adds no attack surface: the public client
   already shows every endpoint, and the defences (rate limits, size caps,
   host allowlists, admin keys, secrets) do not depend on the code being hidden.
