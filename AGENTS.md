@@ -53,7 +53,7 @@ use the same versions.
 CI: `client-ci.yml` runs Pester, PSScriptAnalyzer and the installer smoke test on Linux,
 Windows and macOS when `client/` changes. `service-ci.yml` runs the service's check, tests and
 deploy dry run when `service/` changes, and on `main` applies the D1 migrations
-and deploys to wowget.axelekwall.se. `scripts-ci.yml` tests `scripts/`.
+and deploys to wowget.oaew.dev. `scripts-ci.yml` tests `scripts/`.
 `pr-title.yml` lints every PR title. The addon registry lives in the service's D1 database;
 suggestion issues are added there by hand until the suggestion queue exists.
 `release.yml` builds the release with `client/build-release.ps1`, installs it with the built

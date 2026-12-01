@@ -17,7 +17,7 @@ export default defineConfig({
     },
     // One origin: the API under /v1 and, from phase 3, the web pages and /admin. Only the custom
     // domain serves the Worker, so neither workers.dev nor preview URLs expose it.
-    domains: [target.domain],
+    domains: [target.domain, ...target.legacyDomains],
     workersDev: false,
     previewUrls: false,
     env: {

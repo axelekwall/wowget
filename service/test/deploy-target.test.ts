@@ -19,7 +19,12 @@ describe("deployTarget", () => {
         WOWGET_D1_DATABASE_ID: "fork-db",
         WOWGET_DOMAIN: "wowget.example.com",
       }),
-    ).toEqual({ accountId: "fork-account", databaseId: "fork-db", domain: "wowget.example.com" });
+    ).toEqual({
+      accountId: "fork-account",
+      databaseId: "fork-db",
+      domain: "wowget.example.com",
+      legacyDomains: [],
+    });
   });
 
   test("refuses another account with upstream's database or domain", () => {
