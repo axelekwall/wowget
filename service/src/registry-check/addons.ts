@@ -1,4 +1,4 @@
-import { Inflate } from "fflate";
+import { Unzip, UnzipInflate, type UnzipFile } from "fflate";
 import { WowgetError } from "../errors.ts";
 import {
   FAMILY_SUFFIXES,
@@ -12,13 +12,16 @@ import {
 } from "../flavor.ts";
 
 /**
- * An addon folder found in a zip, with the files directly inside it by name. Only .toc files have
- * their contents; the others map to undefined.
+ * An addon folder found in a zip, with the files directly inside it by name. A .toc file maps to
+ * its `## Interface` lines, the only ones the check reads; other files map to undefined.
  */
 export interface AddonFolder {
   name: string;
   files: Map<string, Uint8Array | undefined>;
 }
+
+/** A zip's entry names, mapped to the `## Interface` lines of .toc files and to undefined for the rest. */
+export type ZipFiles = Map<string, Uint8Array | undefined>;
 
 /** Splits a zip entry name into safe path segments, or throws on absolute paths and "..". */
 function entrySegments(name: string): string[] {
@@ -37,14 +40,17 @@ function entrySegments(name: string): string[] {
 export interface ZipLimits {
   maxEntries: number;
   maxUnpackedBytes: number;
-  /** The .toc files are the only ones inflated, so they are all that is held in memory. */
+  /** The `## Interface` lines of .toc files are all the contents kept in memory. */
   maxTocBytes: number;
+  /** The last bytes of the archive are kept to read the central directory from; it must fit in them. */
+  maxDirectoryBytes: number;
 }
 
 export const ZIP_LIMITS: ZipLimits = {
   maxEntries: 50_000,
   maxUnpackedBytes: 1024 * 1024 * 1024,
   maxTocBytes: 16 * 1024 * 1024,
+  maxDirectoryBytes: 16 * 1024 * 1024,
 };
 
 const isToc = (name: string) => name.toLowerCase().endsWith(".toc");
@@ -58,53 +64,89 @@ export const formatBytes = (n: number) =>
 
 const zipError = (message: string) => new WowgetError("zip", message);
 const unreadable = (why: string) => zipError(`Could not read zip: ${why}.`);
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * The error for an entry that puts its sizes in a data descriptor after its data. A streaming
+ * reader can only find the end of such an entry by the next signature in the data, so a stored or
+ * deflated file that happens to contain one is cut short. The client reads the central directory
+ * and is not affected, so this is a "network" error: the check retries and keeps the entry's last
+ * values instead of disabling an addon the client may install.
+ */
+const descriptorError = (name: string, why: string) =>
+  new WowgetError(
+    "network",
+    `Could not check ${name}: it puts its sizes after its data, and the streaming check could not find where that data ends (${why}).`,
+  );
 
 const u16 = (b: Uint8Array, o: number) => b[o]! | (b[o + 1]! << 8);
 const u32 = (b: Uint8Array, o: number) => (b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16) | (b[o + 3]! << 24)) >>> 0;
 const u64 = (b: Uint8Array, o: number) => u32(b, o) + u32(b, o + 4) * 2 ** 32;
 
-interface ZipEntry {
+function concat(chunks: Uint8Array[]): Uint8Array {
+  if (chunks.length === 1) return chunks[0]!;
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+interface DirectoryEntry {
   name: string;
   compression: number;
   size: number;
   originalSize: number;
-  /** Where the entry's compressed data starts. */
-  start: number;
+  /** The offset of the entry's local header in the archive. */
+  local: number;
+  descriptor: boolean;
 }
 
 /**
- * The entries of the zip's central directory, in order. Read here rather than by fflate's
- * unzipSync, which inflates each entry in one call that runs to the end of its deflate stream
- * however much it declares.
+ * The entries of the central directory, read from `tail`, the last bytes of an archive in which
+ * `tail` starts at offset `tailStart`. The directory and the end records must fit in the last
+ * `limits.maxDirectoryBytes` bytes.
  */
-function* zipEntries(bytes: Uint8Array): Generator<ZipEntry> {
-  let end = bytes.length - 22;
-  while (end >= 0 && u32(bytes, end) !== 0x06054b50) {
-    if (bytes.length - end > 65557) break;
+function centralDirectory(tail: Uint8Array, tailStart: number, limits: ZipLimits): DirectoryEntry[] {
+  let end = tail.length - 22;
+  while (end >= 0 && u32(tail, end) !== 0x06054b50) {
+    if (tail.length - end > 65557) break;
     end--;
   }
-  if (end < 0 || u32(bytes, end) !== 0x06054b50) throw unreadable("no end of central directory");
-  let count = u16(bytes, end + 10);
-  let offset = u32(bytes, end + 16);
-  if (end >= 20 && u32(bytes, end - 20) === 0x07064b50) {
-    const zip64 = u64(bytes, end - 12);
-    if (zip64 + 56 <= bytes.length && u32(bytes, zip64) === 0x06064b50) {
-      count = u64(bytes, zip64 + 32);
-      offset = u64(bytes, zip64 + 48);
+  if (end < 0 || u32(tail, end) !== 0x06054b50) throw unreadable("no end of central directory");
+  let count = u16(tail, end + 10);
+  let offset = u32(tail, end + 16);
+  if (end >= 20 && u32(tail, end - 20) === 0x07064b50) {
+    const zip64 = u64(tail, end - 12) - tailStart;
+    if (zip64 >= 0 && zip64 + 56 <= tail.length && u32(tail, zip64) === 0x06064b50) {
+      count = u64(tail, zip64 + 32);
+      offset = u64(tail, zip64 + 48);
     }
   }
+  if (count > limits.maxEntries) {
+    throw zipError(`Refusing zip: it has more than the limit of ${limits.maxEntries} entries.`);
+  }
+  if (tailStart + tail.length - offset > limits.maxDirectoryBytes || offset < tailStart) {
+    throw zipError(
+      `Refusing zip: its central directory is larger than the limit of ${formatBytes(limits.maxDirectoryBytes)}.`,
+    );
+  }
+  offset -= tailStart;
+  const entries: DirectoryEntry[] = [];
   for (let i = 0; i < count; i++) {
-    if (offset + 46 > bytes.length || u32(bytes, offset) !== 0x02014b50) throw unreadable("bad central directory");
-    const flags = u16(bytes, offset + 8);
-    const nameLength = u16(bytes, offset + 28);
-    const extraLength = u16(bytes, offset + 30);
-    const nameBytes = bytes.subarray(offset + 46, offset + 46 + nameLength);
+    if (offset + 46 > tail.length || u32(tail, offset) !== 0x02014b50) throw unreadable("bad central directory");
+    const flags = u16(tail, offset + 8);
+    const nameLength = u16(tail, offset + 28);
+    const extraLength = u16(tail, offset + 30);
+    const nameBytes = tail.subarray(offset + 46, offset + 46 + nameLength);
     const name = flags & 0x800 ? new TextDecoder().decode(nameBytes) : String.fromCharCode(...nameBytes);
-    let size = u32(bytes, offset + 20);
-    let originalSize = u32(bytes, offset + 24);
-    let local = u32(bytes, offset + 42);
+    let size = u32(tail, offset + 20);
+    let originalSize = u32(tail, offset + 24);
+    let local = u32(tail, offset + 42);
     // Sizes and offsets that do not fit in 32 bits are in the zip64 extra field, in this order.
-    const extra = bytes.subarray(offset + 46 + nameLength, offset + 46 + nameLength + extraLength);
+    const extra = tail.subarray(offset + 46 + nameLength, offset + 46 + nameLength + extraLength);
     for (let e = 0; e + 4 <= extra.length; e += 4 + u16(extra, e + 2)) {
       if (u16(extra, e) !== 1) continue;
       let field = e + 4;
@@ -118,79 +160,232 @@ function* zipEntries(bytes: Uint8Array): Generator<ZipEntry> {
       if (local === 0xffffffff) local = next();
       break;
     }
-    if (local + 30 > bytes.length || u32(bytes, local) !== 0x04034b50) throw unreadable(`bad local header for ${name}`);
-    const start = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
-    if (start + size > bytes.length) throw unreadable(`${name} runs past the end of the archive`);
-    yield { name, compression: u16(bytes, offset + 10), size, originalSize, start };
-    offset += 46 + nameLength + extraLength + u16(bytes, offset + 32);
+    const descriptor = (flags & 8) !== 0;
+    entries.push({ name, compression: u16(tail, offset + 10), size, originalSize, local, descriptor });
+    offset += 46 + nameLength + extraLength + u16(tail, offset + 32);
   }
+  return entries;
 }
 
 /**
- * Inflates `entry`, stopping as soon as it unpacks to more than it declares. The data is fed in
- * small pieces, so one piece cannot inflate to more than about a megabyte. Returns the data when
- * `keep`, else only checks that it can be read.
+ * Collects the lines of a .toc file that can hold an `## Interface` field, as its data streams
+ * past. Some addons keep megabytes of data in other metadata lines, so the rest is dropped.
  */
-function inflateEntry(bytes: Uint8Array, entry: ZipEntry, keep: boolean): Uint8Array | undefined {
-  const data = bytes.subarray(entry.start, entry.start + entry.size);
-  if (entry.compression === 0) return keep ? data.slice(0, entry.originalSize) : undefined;
-  if (entry.compression !== 8) throw unreadable(`${entry.name} uses unsupported compression ${entry.compression}`);
-  const out = keep ? new Uint8Array(entry.originalSize) : undefined;
-  let length = 0;
-  const inflater = new Inflate((chunk) => {
-    if (length + chunk.length > entry.originalSize) {
-      throw zipError(`Refusing zip: ${entry.name} unpacks to more than the ${entry.originalSize} bytes it declares.`);
+class TocLines {
+  private readonly lines: Uint8Array[] = [];
+  private line: Uint8Array[] = [];
+  private lineLength = 0;
+  /** Whether the current line is kept, once its start has shown it. */
+  private keep: boolean | undefined;
+  private first = true;
+  kept = 0;
+
+  push(data: Uint8Array) {
+    let start = 0;
+    for (let newline = data.indexOf(10); ; newline = data.indexOf(10, start)) {
+      const end = newline < 0 ? data.length : newline + 1;
+      this.add(data.subarray(start, end));
+      if (newline < 0) break;
+      this.endLine();
+      start = end;
     }
-    out?.set(chunk, length);
-    length += chunk.length;
-  });
-  try {
-    const piece = 1024;
-    for (let i = 0; i < data.length || i === 0; i += piece) {
-      inflater.push(data.subarray(i, i + piece), i + piece >= data.length);
-    }
-  } catch (err) {
-    if (err instanceof WowgetError) throw err;
-    throw unreadable(`${entry.name}: ${err instanceof Error ? err.message : String(err)}`);
   }
-  return out?.subarray(0, length);
+
+  end(): Uint8Array {
+    this.endLine();
+    return concat(this.lines.length ? this.lines : [new Uint8Array(0)]);
+  }
+
+  private add(part: Uint8Array) {
+    if (part.length === 0 || this.keep === false) return;
+    this.line.push(part.slice());
+    this.lineLength += part.length;
+    if (this.keep) this.kept += part.length;
+    else if (this.lineLength >= 64) this.decide();
+  }
+
+  private decide() {
+    let start = new TextDecoder().decode(concat(this.line).subarray(0, 64));
+    if (this.first) start = start.replace(/^\uFEFF/, "");
+    this.keep = /^##\s*interface/i.test(start);
+    if (this.keep) this.kept += this.lineLength;
+    else this.line = [];
+  }
+
+  private endLine() {
+    if (this.keep === undefined && this.lineLength > 0) this.decide();
+    if (this.keep) this.lines.push(...this.line);
+    this.line = [];
+    this.lineLength = 0;
+    this.keep = undefined;
+    this.first = false;
+  }
 }
 
+/** An entry as the stream of local headers shows it. */
+interface StreamEntry {
+  name: string;
+  compression: number;
+  /** From the local header; undefined when the sizes are in a data descriptor. */
+  size?: number;
+  originalSize?: number;
+  /** The bytes it unpacked to. */
+  length: number;
+  done: boolean;
+}
+
+/** The input is fed to the unzipper in pieces this large, so one piece inflates to about a megabyte at most. */
+const PIECE = 1024;
+
 /**
- * Reads the entry names of `bytes` and the contents of its .toc files, the only files the check
- * reads; other names map to undefined. With `readAll`, the other entries are inflated too, to check
- * that they can be read. Throws a "zip" error when the archive cannot be read, has more entries or
- * declares more unpacked bytes than `limits`, or an entry unpacks to more than it declares.
+ * Reads a zip as a stream of chunks, holding only the `## Interface` lines of .toc files and the
+ * last bytes of the archive, so its memory does not grow with the archive. Every entry is inflated,
+ * to check that it can be read. Once the stream ends, the entries are compared with the central
+ * directory, which the client reads, so both see the same files.
+ *
+ * Throws a "zip" error when the archive cannot be read, has more entries or unpacks to more than
+ * `limits`, an entry unpacks to more than it declares, or the local headers and the central
+ * directory disagree.
  */
-export function readZip(
-  bytes: Uint8Array,
-  limits: ZipLimits = ZIP_LIMITS,
-  readAll = false,
-): Map<string, Uint8Array | undefined> {
-  const files = new Map<string, Uint8Array | undefined>();
-  let count = 0;
-  let unpacked = 0;
-  let tocBytes = 0;
-  for (const entry of zipEntries(bytes)) {
-    if (++count > limits.maxEntries) {
-      throw zipError(`Refusing zip: it has more than the limit of ${limits.maxEntries} entries.`);
+export class ZipReader {
+  readonly files: ZipFiles = new Map();
+  private readonly entries: StreamEntry[] = [];
+  private readonly unzip: Unzip;
+  private readonly tail: Uint8Array[] = [];
+  private tailLength = 0;
+  private total = 0;
+  private unpacked = 0;
+  private declaredUnpacked = 0;
+  private tocBytes = 0;
+  private hasDescriptor = false;
+  private error: unknown;
+
+  private readonly limits: ZipLimits;
+
+  constructor(limits: ZipLimits = ZIP_LIMITS) {
+    this.limits = limits;
+    this.unzip = new Unzip((file) => this.onFile(file));
+    this.unzip.register(UnzipInflate);
+  }
+
+  /** Reads the next chunk of the archive. Throws as soon as the archive breaks a limit. */
+  push(chunk: Uint8Array): void {
+    this.total += chunk.length;
+    this.tail.push(chunk);
+    this.tailLength += chunk.length;
+    while (this.tailLength - this.tail[0]!.length >= this.limits.maxDirectoryBytes) {
+      this.tailLength -= this.tail.shift()!.length;
     }
-    unpacked += entry.originalSize;
-    if (unpacked > limits.maxUnpackedBytes) {
-      throw zipError(`Refusing zip: it unpacks to more than the limit of ${formatBytes(limits.maxUnpackedBytes)}.`);
+    for (let i = 0; i < chunk.length; i += PIECE) this.feed(chunk.subarray(i, i + PIECE), false);
+  }
+
+  /** Ends the archive and returns its entry names, mapped to their contents for .toc files. */
+  end(): ZipFiles {
+    this.feed(new Uint8Array(0), true);
+    const tail = concat(this.tail);
+    const directory = centralDirectory(tail, this.total - tail.length, this.limits).sort((a, b) => a.local - b.local);
+    for (let i = 0; i < Math.max(directory.length, this.entries.length); i++) {
+      const listed = directory[i];
+      const read = this.entries[i];
+      if (listed?.descriptor) this.hasDescriptor = true;
+      const agree =
+        listed &&
+        read &&
+        read.done &&
+        listed.name === read.name &&
+        listed.compression === read.compression &&
+        listed.originalSize === read.length &&
+        (read.size === undefined || (read.size === listed.size && read.originalSize === listed.originalSize));
+      if (agree) continue;
+      const name = (listed ?? read)!.name;
+      if (this.hasDescriptor) throw descriptorError(name, "its local entries and central directory disagree");
+      throw zipError(`Refusing zip: its local headers and central directory disagree about ${name}.`);
     }
-    const toc = isToc(entry.name);
-    if (toc) {
-      tocBytes += entry.originalSize;
-      if (tocBytes > limits.maxTocBytes) {
-        throw zipError(
-          `Refusing zip: its .toc files unpack to more than the limit of ${formatBytes(limits.maxTocBytes)}.`,
-        );
+    return this.files;
+  }
+
+  private feed(piece: Uint8Array, final: boolean) {
+    try {
+      this.unzip.push(piece, final);
+    } catch (err) {
+      this.error ??= this.entryError(this.entries.at(-1), err);
+    }
+    if (this.error) throw this.error;
+  }
+
+  private entryError(entry: StreamEntry | undefined, err: unknown): unknown {
+    if (err instanceof WowgetError) return err;
+    if (entry && entry.size === undefined) return descriptorError(entry.name, messageOf(err));
+    return unreadable(entry ? `${entry.name}: ${messageOf(err)}` : messageOf(err));
+  }
+
+  private onFile(file: UnzipFile) {
+    if (this.error) return;
+    const { name, compression } = file;
+    const entry: StreamEntry = { name, compression, length: 0, done: false };
+    try {
+      if (this.entries.length >= this.limits.maxEntries) {
+        throw zipError(`Refusing zip: it has more than the limit of ${this.limits.maxEntries} entries.`);
       }
+      if (compression !== 0 && compression !== 8) {
+        throw unreadable(`${name} uses unsupported compression ${compression}`);
+      }
+      const toc = isToc(name);
+      if (file.originalSize === undefined) this.hasDescriptor = true;
+      else {
+        entry.size = file.size;
+        entry.originalSize = file.originalSize;
+        // Declared sizes refuse an archive before its data is read; actual bytes are counted below.
+        this.declaredUnpacked += file.originalSize;
+        if (this.declaredUnpacked > this.limits.maxUnpackedBytes) throw this.unpackedError();
+      }
+      this.entries.push(entry);
+      this.files.set(name, undefined);
+      const lines = toc ? new TocLines() : undefined;
+      file.ondata = (err, data, final) => {
+        if (this.error) return;
+        try {
+          if (err) throw err;
+          entry.length += data.length;
+          if (entry.originalSize !== undefined && entry.length > entry.originalSize) {
+            throw zipError(`Refusing zip: ${name} unpacks to more than the ${entry.originalSize} bytes it declares.`);
+          }
+          this.unpacked += data.length;
+          if (this.unpacked > this.limits.maxUnpackedBytes) throw this.unpackedError();
+          if (lines) {
+            const before = lines.kept;
+            lines.push(data);
+            if (final) this.files.set(name, lines.end());
+            this.tocBytes += lines.kept - before;
+            if (this.tocBytes > this.limits.maxTocBytes) throw this.tocError();
+          }
+          if (final) entry.done = true;
+        } catch (e) {
+          this.error ??= this.entryError(entry, e);
+        }
+      };
+      file.start();
+    } catch (err) {
+      this.error ??= this.entryError(entry, err);
     }
-    files.set(entry.name, toc || readAll ? inflateEntry(bytes, entry, toc) : undefined);
   }
-  return files;
+
+  private unpackedError() {
+    return zipError(`Refusing zip: it unpacks to more than the limit of ${formatBytes(this.limits.maxUnpackedBytes)}.`);
+  }
+
+  private tocError() {
+    return zipError(
+      `Refusing zip: its .toc files unpack to more than the limit of ${formatBytes(this.limits.maxTocBytes)}.`,
+    );
+  }
+}
+
+/** Reads a zip held in memory; see {@link ZipReader}. */
+export function readZip(bytes: Uint8Array, limits: ZipLimits = ZIP_LIMITS): ZipFiles {
+  const reader = new ZipReader(limits);
+  reader.push(bytes);
+  return reader.end();
 }
 
 /** The zip as a directory tree: file contents (.toc files only) and directories by "/"-joined path. */
@@ -199,9 +394,9 @@ interface Tree {
   dirs: Set<string>;
 }
 
-/** Reads `bytes` into a tree. Every entry is checked before any is used. */
-function readTree(bytes: Uint8Array, limits?: ZipLimits): Tree {
-  const plan = [...readZip(bytes, limits)].map(([name, data]) => ({
+/** Arranges the entries into a tree. Every entry is checked before any is used. */
+function readTree(files: ZipFiles): Tree {
+  const plan = [...files].map(([name, data]) => ({
     segments: entrySegments(name),
     isDir: name.endsWith("/") || name.endsWith("\\"),
     data,
@@ -242,8 +437,8 @@ const hasOwnToc = (name: string, files: Map<string, Uint8Array | undefined>) =>
  * Finds the addon folders in a zip: those at the top level, or, when the top level is a single
  * directory that is not an addon folder, those one level below it.
  */
-export function extractAddons(bytes: Uint8Array, limits?: ZipLimits): AddonFolder[] {
-  const tree = readTree(bytes, limits);
+export function extractAddons(zip: Uint8Array | ZipFiles, limits?: ZipLimits): AddonFolder[] {
+  const tree = readTree(zip instanceof Uint8Array ? readZip(zip, limits) : zip);
   const collect = (dir: string) => {
     const found: AddonFolder[] = [];
     for (const name of subdirectories(tree, dir)) {
