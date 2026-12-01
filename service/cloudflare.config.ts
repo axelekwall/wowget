@@ -1,9 +1,13 @@
 import { bindings, defineConfig, exports } from "cf/config";
+import { deployTarget } from "./deploy-target.ts";
+
+// Upstream's account, database and domain unless the environment names a fork's.
+const target = deployTarget(process.env);
 
 export default defineConfig({
   // The account wowget deploys to, so that a login with access to several accounts needs no
-  // CLOUDFLARE_ACCOUNT_ID. An id, not a secret.
-  accountId: "dc81c09d23d92dc2320122dd5ef64c08",
+  // CLOUDFLARE_ACCOUNT_ID.
+  accountId: target.accountId,
   worker: {
     name: "wowget",
     compatibilityDate: "2026-11-10",
@@ -13,14 +17,14 @@ export default defineConfig({
     },
     // One origin: the API under /v1 and, from phase 3, the web pages and /admin. Only the custom
     // domain serves the Worker, so neither workers.dev nor preview URLs expose it.
-    domains: ["wowget.axelekwall.se"],
+    domains: [target.domain],
     workersDev: false,
     previewUrls: false,
     env: {
       // Migrations live in ./migrations, the default of `cf d1 migrations apply`.
       DB: bindings.d1({
         name: "wowget",
-        id: "3a6adba9-16e3-419b-a3c4-c78f6882ac6b",
+        id: target.databaseId,
       }),
       CATALOGUE_IMPORT: bindings.workflow({
         name: "wowget-catalogue-import",
