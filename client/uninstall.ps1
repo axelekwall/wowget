@@ -112,7 +112,7 @@ function Uninstall-Wowget {
     $manifestOverride = if ($manifestPath) { [IO.Path]::GetFullPath($manifestPath) } else { $null }
     $holdsManifest = { param($dir) $manifestOverride -and $manifestOverride.StartsWith($dir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }
     if ($stateDir) {
-        foreach ($name in 'state.db', 'state.db-wal', 'state.db-shm', 'contributions.json', 'wowget.lock', 'migration.json') { [void](Remove-WowgetPath (Join-Path $stateDir $name)) }
+        foreach ($name in 'state.db', 'state.db-wal', 'state.db-shm', 'contributions.json', 'wowget.lock', 'journal.json', 'migration.json') { [void](Remove-WowgetPath (Join-Path $stateDir $name)) }
         Remove-WowgetEmptyDir $stateDir
     } elseif (-not (& $holdsManifest (Join-Path $default 'state'))) {
         [void](Remove-WowgetPath (Join-Path $default 'state'))

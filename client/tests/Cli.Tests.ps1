@@ -150,6 +150,74 @@ InModuleScope Wowget {
             $r.Out | Should -Match 'Broken\s+forever\s+error'
         }
 
+        It 'records moved-aside folders while a command runs and removes the record when it ends' {
+            $paths = New-WgManifest $dirs
+            [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v1' -Folders @{ Foo = '' })
+            Start-WowgetJournal $dirs.State 'add github:a/Foo'
+            try {
+                [void](Invoke-WowgetAdd -Options (New-WgOptions $dirs) -Source 'github:a/Foo')
+                $doc = ConvertFrom-WowgetJson (Read-WowgetText (Get-WowgetJournalPath $dirs.State))
+                $doc['command'] | Should -Be 'add github:a/Foo'
+                $doc['moves'][0]['addon'] | Should -Be 'Foo'
+                $doc['moves'][0]['targetDir'] | Should -Be $paths.forever
+                [System.IO.Path]::GetFileName($doc['moves'][0]['dir']) | Should -BeLike '.wowget-old-*'
+            } finally {
+                Complete-WowgetJournal
+            }
+            [System.IO.File]::Exists((Get-WowgetJournalPath $dirs.State)) | Should -BeFalse
+
+            [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v2' -Folders @{ Foo = '' })
+            (Invoke-WgCli $dirs @('update')).Exit | Should -Be 0
+            [System.IO.File]::Exists((Get-WowgetJournalPath $dirs.State)) | Should -BeFalse
+        }
+
+        It 'reports an interrupted command and its moved-aside folders until they are dealt with' {
+            $paths = New-WgManifest $dirs
+            [void](Add-WgRelease -Source 'github:a/Foo' -ReleaseId 'v1' -Folders @{ Foo = '' })
+            (Invoke-WgCli $dirs @('add', 'github:a/Foo')).Exit | Should -Be 0
+            # What a run killed in the middle of "update Foo" leaves: the journal and the old Foo moved aside.
+            $aside = New-WgDir $dirs @('wow', 'forever', 'Interface', 'AddOns', '.wowget-old-killed')
+            [System.IO.Directory]::Move([System.IO.Path]::Combine($paths.forever, 'Foo'), [System.IO.Path]::Combine($aside, 'Foo'))
+            Start-WowgetJournal $dirs.State 'update Foo'
+            Add-WowgetJournalMove -Addon 'Foo' -TargetDir $paths.forever -Dir $aside
+            $script:WowgetJournal = $null
+
+            $r = Invoke-WgCli $dirs @('update')
+            $r.Exit | Should -Be 1
+            $r.Err | Should -Match '"wowget update Foo" \(started [^)]+\) was interrupted'
+            $r.Err | Should -Match ([regex]::Escape("$aside (Foo, from $($paths.forever))"))
+            (Get-WgFolders $paths.forever) | Should -Be @('.wowget-old-killed')
+            (Invoke-WgCli $dirs @('list')).Exit | Should -Be 0
+
+            $doctor = Invoke-WowgetDoctor -Options (New-WgOptions $dirs) -Clean
+            $issue = $doctor.issues | Where-Object kind -EQ 'interrupted_operation'
+            $issue.folders | Should -Be @($aside)
+            $issue.message | Should -Match 'copies from before that command'
+            $doctor.issues.kind | Should -Not -Contain 'leftover_temp_dir'
+            [System.IO.Directory]::Exists([System.IO.Path]::Combine($aside, 'Foo')) | Should -BeTrue
+
+            # Restored by hand: the record is reported once more and then dropped.
+            [System.IO.Directory]::Move([System.IO.Path]::Combine($aside, 'Foo'), [System.IO.Path]::Combine($paths.forever, 'Foo'))
+            $r = Invoke-WgCli $dirs @('update')
+            $r.Exit | Should -Be 0
+            $r.Err | Should -Match 'warning: "wowget update Foo" .*was interrupted; nothing it moved aside is left'
+            [System.IO.File]::Exists((Get-WowgetJournalPath $dirs.State)) | Should -BeFalse
+        }
+
+        It 'refuses to run with a journal it cannot read, and doctor --clean keeps the moved-aside folders' {
+            [void](New-WgManifest $dirs)
+            $aside = New-WgDir $dirs @('wow', 'forever', 'Interface', 'AddOns', '.wowget-old-unknown', 'Foo')
+            [void][System.IO.Directory]::CreateDirectory($dirs.State)
+            [System.IO.File]::WriteAllText((Get-WowgetJournalPath $dirs.State), '{ nope')
+            $r = Invoke-WgCli $dirs @('install')
+            $r.Exit | Should -Be 1
+            $r.Err | Should -Match 'cannot be read'
+            $c = Invoke-WowgetDoctor -Options (New-WgOptions $dirs) -Clean
+            $c.issues.kind | Should -Contain 'interrupted_operation'
+            [System.IO.Directory]::Exists($aside) | Should -BeTrue
+            [System.IO.File]::Exists((Get-WowgetJournalPath $dirs.State)) | Should -BeTrue
+        }
+
         It 'fails a write command with a locked error while another process holds the lock' {
             [void](New-WgManifest $dirs)
             $held = Enter-WowgetLock -StateDir $dirs.State
