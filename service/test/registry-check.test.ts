@@ -236,13 +236,14 @@ describe("zip limits", () => {
       out.set(name, length);
       return { out, view: new DataView(out.buffer) };
     };
-    const local = (name: string, data: Uint8Array) => {
+    const local = (name: string, data: Uint8Array, extra = new Uint8Array(0)) => {
       const { out, view } = header(0x04034b50, 30, text(name));
       view.setUint16(4, 20, true);
       view.setUint32(18, data.length, true);
       view.setUint32(22, data.length, true);
       view.setUint16(26, text(name).length, true);
-      return new Uint8Array([...out, ...data]);
+      view.setUint16(28, extra.length, true);
+      return new Uint8Array([...out, ...extra, ...data]);
     };
     const central = (name: string, size: number, offset: number) => {
       const { out, view } = header(0x02014b50, 46, text(name));
@@ -266,9 +267,21 @@ describe("zip limits", () => {
     view.setUint16(10, 2, true);
     view.setUint32(12, directory.length, true);
     view.setUint32(16, pad.length + decoy.length, true);
-    expect(() => extractAddons(new Uint8Array([...pad, ...decoy, ...directory, ...end]))).toThrow(
-      expect.objectContaining({ code: "zip", message: expect.stringContaining("Foo/Foo.toc overlaps pad.bin") }),
-    );
+    const pointsElsewhere = expect.objectContaining({
+      code: "zip",
+      message: expect.stringContaining("points Foo/Foo.toc at another place than its local header"),
+    });
+    expect(() => extractAddons(new Uint8Array([...pad, ...decoy, ...directory, ...end]))).toThrow(pointsElsewhere);
+
+    // The same with the hidden header in pad.bin's extra field, which the central directory does not describe.
+    const padded = local("pad.bin", new Uint8Array(0), hidden);
+    const directory2 = new Uint8Array([
+      ...central("pad.bin", 0, 0),
+      ...central("Foo/Foo.toc", hiddenToc.length, 30 + "pad.bin".length),
+    ]);
+    view.setUint32(12, directory2.length, true);
+    view.setUint32(16, padded.length + decoy.length, true);
+    expect(() => extractAddons(new Uint8Array([...padded, ...decoy, ...directory2, ...end]))).toThrow(pointsElsewhere);
   });
 
   test("refuse a zip whose local headers and central directory disagree", () => {

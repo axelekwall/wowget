@@ -269,6 +269,48 @@ interface StreamEntry {
   done: boolean;
 }
 
+/**
+ * Follows the local headers through the raw archive to record where each entry starts, so the
+ * central directory's offsets can be checked against them. It stops at the first entry whose
+ * compressed size it cannot read from its header (a data descriptor or zip64 sizes), or at
+ * anything that is not a local header.
+ */
+class LocalOffsets {
+  readonly offsets: number[] = [];
+  private readonly header = new Uint8Array(30);
+  private headerLength = 0;
+  /** Where the next local header is expected. */
+  private next = 0;
+  private position = 0;
+  private stopped = false;
+
+  push(chunk: Uint8Array) {
+    let i = 0;
+    while (!this.stopped && i < chunk.length) {
+      if (this.position + i < this.next) {
+        i = Math.min(chunk.length, this.next - this.position);
+        continue;
+      }
+      const take = Math.min(30 - this.headerLength, chunk.length - i);
+      this.header.set(chunk.subarray(i, i + take), this.headerLength);
+      this.headerLength += take;
+      i += take;
+      if (this.headerLength < 30) break;
+      this.headerLength = 0;
+      const h = this.header;
+      if (u32(h, 0) !== 0x04034b50) {
+        this.stopped = true;
+        break;
+      }
+      this.offsets.push(this.next);
+      const size = u32(h, 18);
+      if (u16(h, 6) & 8 || size === 0xffffffff) this.stopped = true;
+      this.next += 30 + u16(h, 26) + u16(h, 28) + size;
+    }
+    this.position += chunk.length;
+  }
+}
+
 /** The input is fed to the unzipper in pieces this large, so one piece inflates to about a megabyte at most. */
 const PIECE = 1024;
 
@@ -287,6 +329,7 @@ export class ZipReader {
   private readonly entries: StreamEntry[] = [];
   private readonly unzip: Unzip;
   private readonly tail: Uint8Array[] = [];
+  private readonly locals = new LocalOffsets();
   private tailLength = 0;
   private total = 0;
   private unpacked = 0;
@@ -307,6 +350,7 @@ export class ZipReader {
   /** Reads the next chunk of the archive. Throws as soon as the archive breaks a limit. */
   push(chunk: Uint8Array): void {
     this.total += chunk.length;
+    this.locals.push(chunk);
     this.tail.push(chunk);
     this.tailLength += chunk.length;
     while (this.tailLength - this.tail[0]!.length >= this.limits.maxDirectoryBytes) {
@@ -325,8 +369,16 @@ export class ZipReader {
       const listed = directory[i];
       const read = this.entries[i];
       const previous = directory[i - 1];
-      // Entries that overlap could point the client at a local header hidden in another entry's data.
-      if (listed && previous) {
+      // The client follows the directory's offsets; one pointing anywhere but at the local header
+      // the stream read could show it a header hidden in another entry's data or extra field.
+      const offset = this.locals.offsets[i];
+      if (listed && offset !== undefined && listed.local !== offset) {
+        throw zipError(
+          `Refusing zip: its central directory points ${listed.name} at another place than its local header.`,
+        );
+      }
+      // Past where the local headers could be followed, entries must at least not overlap.
+      if (listed && previous && offset === undefined) {
         const previousEnd = previous.local + 30 + previous.nameLength + previous.size + (previous.descriptor ? 12 : 0);
         if (listed.local < previousEnd) {
           throw zipError(`Refusing zip: ${listed.name} overlaps ${previous.name} in its central directory.`);

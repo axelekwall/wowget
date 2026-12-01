@@ -467,8 +467,9 @@ CREATE TABLE audit (
   inflated. Entries are inflated in small pieces and stop as soon as one
   unpacks to more than it declares. The client reads the central directory,
   so the entries the stream found must match it: same names in the same
-  order, compression and sizes, and no directory entry pointing into the
-  data of another. Entry names count against the 16 MiB directory limit as
+  order, compression and sizes, and each directory entry pointing at the
+  local header the stream read (after a data-descriptor entry, where the
+  stream cannot follow the headers, at least not into another entry). Entry names count against the 16 MiB directory limit as
   they stream past. Going over a zip limit or a mismatch means
   the client would refuse the zip or see different files, so it counts as
   not installing. The exception is an entry that puts its sizes in a data
