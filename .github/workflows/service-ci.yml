@@ -31,6 +31,13 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Where the Worker deploys: cloudflare.config.ts falls back to upstream's account, database and
+    # domain for each one left empty. The build saves the account, so the deploy dry run and the
+    # deploy see the same values.
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WOWGET_D1_DATABASE_ID: ${{ vars.WOWGET_D1_DATABASE_ID }}
+      WOWGET_DOMAIN: ${{ vars.WOWGET_DOMAIN }}
     steps:
       - uses: actions/checkout@v7
       # Installs Vite+, Node 26 and the pnpm version in package.json, then runs `vp install`.
@@ -51,10 +58,8 @@ jobs:
         run: vp run migrate:remote
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy
         if: github.event_name == 'push'
         run: vp run deploy:prebuilt
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

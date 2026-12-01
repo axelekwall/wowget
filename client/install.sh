@@ -14,7 +14,7 @@
 # Needs curl, unzip, tar and openssl.
 set -eu
 
-repo="axelekwall/wowget"
+repo='@WOWGET_RELEASE_REPO@'
 public_key='@WOWGET_RELEASE_PUBLIC_KEY@'
 
 fail() { echo "wowget: $*" >&2; exit 1; }
@@ -39,7 +39,7 @@ rid="$os-$arch"
 root="${WOWGET_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/wowget}"
 case "$root" in /*) ;; *) root="$PWD/$root" ;; esac
 bin="$HOME/.local/bin"
-api="${WOWGET_API_URL:-https://wowget.axelekwall.se}"
+api="${WOWGET_API_URL:-@WOWGET_API_URL@}"
 
 # The Linux runtime aborts at start without libicu; invariant globalization lets it run.
 if [ "$os" = linux ] && [ -z "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-}" ]; then

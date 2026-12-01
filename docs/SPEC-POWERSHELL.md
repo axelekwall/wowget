@@ -74,8 +74,14 @@ LICENSE, THIRD-PARTY-NOTICES.txt
 `client/build-release.ps1 -Version <v> -RegistryJson <file>` builds the zip,
 its `.sha256` and `.sig`, and the installers with the public key filled in.
 `registry.json` is the file passed, a `/v1/registry` document; the release
-workflow fetches it from the service. The launchers ship in the verified zip so
-that the installers stay small and carry no copy of them.
+workflow fetches it from the service. Two more values are filled into the
+module and the installers, both upstream's by default. `-ReleaseRepo
+<owner/name>` is the GitHub repository self-update and the installers
+download releases from, and where the registry suggestion link opens an
+issue. `-ServiceUrl <https origin>` is the default service. The release
+workflow passes the repository it runs in and the service at the repository
+variable `WOWGET_DOMAIN`. The launchers ship
+in the verified zip so that the installers stay small and carry no copy of them.
 
 The release also publishes `wowget-<version>.zip.sha256`,
 `wowget-<version>.zip.sig`, `install.ps1`, `install.sh`, `uninstall.ps1` and
@@ -124,6 +130,15 @@ push code to clients:
 - Replacing the key needs a release signed with the old key that carries the
   new one.
 - `ECDsa` is built into .NET, so verification needs nothing extra.
+- A fork publishes its own releases with its own key pair: its public key in
+  `client/release-public-key.txt`, the only file it changes, and the private
+  key as its `WOWGET_SIGNING_KEY` secret. Its releases follow its own
+  repository. Its clients ask the service at `WOWGET_DOMAIN` (upstream's when unset) for
+  the latest version, so a fork that ships releases runs its own service
+  (SPEC-SERVICE.md, "Repository and deployment") and sets its `RELEASE_KEY`
+  as `WOWGET_RELEASE_KEY`; the release workflow refuses a fork's release
+  without `WOWGET_DOMAIN`. Registry suggestions open issues in the fork, so it
+  enables Issues.
 
 ### Layout on disk
 
@@ -379,7 +394,7 @@ Rules carried over from the Bun client:
 | Machine state (device sync metadata, target ID map, contribution setting, operation receipts, lock file) | `%LOCALAPPDATA%\wowget\state\` | `~/Library/Application Support/wowget/` | `$XDG_STATE_HOME/wowget/` | `WOWGET_STATE_DIR` |
 | Cache | `%LOCALAPPDATA%\wowget\cache\` | `~/Library/Caches/wowget/` | `$XDG_CACHE_HOME/wowget/` | `WOWGET_CACHE_DIR` |
 | Game directory | as SPEC-TARGETS-WINDOWS.md | | | `WOWGET_GAME_DIR`, `--game-dir` |
-| Service | `https://wowget.axelekwall.se` | | | `WOWGET_API_URL` |
+| Service | `https://wowget.axelekwall.se` (the release's, see "Release artifact") | | | `WOWGET_API_URL` |
 
 The machine state directory holds `sync.json` (enrollment, the map from
 manifest target names to opaque device-local target IDs, the last report
