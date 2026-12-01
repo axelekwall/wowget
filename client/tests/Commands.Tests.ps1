@@ -202,6 +202,45 @@ InModuleScope Wowget {
                 $c.cleaned | Should -Contain ([System.IO.Path]::Combine($dirs.Cache, 'gone', 'old'))
             }
 
+            It 'cleans a disposable leftover' {
+                $dir = (New-WgManifest $dirs ([ordered]@{ era = 'classic' })).era
+                $old = [System.IO.Path]::Combine($dir, '.wowget-old-abc')
+                [void](New-WgAddonFolder $old 'Addon')
+                # Extracted zip contents may hold a file of the note's name; that does not make a recovery copy.
+                $tmp = [System.IO.Path]::Combine($dir, '.wowget-tmp-abc')
+                [void](New-WgAddonFolder $tmp 'Addon')
+                [System.IO.File]::WriteAllText([System.IO.Path]::Combine($tmp, '.wowget-recovery.json'), '{}')
+                $c = Invoke-WowgetDoctor -Options (New-WgOptions $dirs) -Clean
+                $c.cleaned | Should -Contain $old
+                $c.cleaned | Should -Contain $tmp
+                [System.IO.Directory]::Exists($old) | Should -BeFalse
+            }
+
+            It 'reports the recovery copy a failed undo leaves, and keeps it until it is empty' {
+                $dir = (New-WgManifest $dirs ([ordered]@{ era = 'classic' })).era
+                $old = [System.IO.Path]::Combine($dir, '.wowget-old-abc')
+                [void](New-WgAddonFolder $old 'Addon')
+                # A folder of the same name in the target makes moving the previous copy back fail.
+                [void](New-WgAddonFolder $dir 'Addon')
+                $done = [pscustomobject]@{ Target = [pscustomobject]@{ Name = 'era'; Path = $dir }; OldDir = $old }
+                { Invoke-WowgetUndo -Name 'Addon' -Done @($done) -Failure (New-WowgetError 'io' 'boom') } | Should -Throw "*the replaced folders are in $old)*"
+                [System.IO.File]::Exists([System.IO.Path]::Combine($old, '.wowget-recovery.json')) | Should -BeTrue
+
+                $c = Invoke-WowgetDoctor -Options (New-WgOptions $dirs) -Clean
+                $c.cleaned | Should -Not -Contain $old
+                $issue = $c.issues | Where-Object kind -EQ 'recovery_copy'
+                $issue.path | Should -Be $old
+                $issue.addon | Should -Be 'Addon'
+                $issue.folders | Should -Be @('Addon')
+                $issue.message | Should -Match 'after a failed undo of Addon'
+                [System.IO.Directory]::Exists([System.IO.Path]::Combine($old, 'Addon')) | Should -BeTrue
+                @($c.issues | ForEach-Object kind) | Should -Not -Contain 'leftover_temp_dir'
+
+                # Once the user has moved the folders out, only the note is left and the directory is disposable.
+                [System.IO.Directory]::Delete([System.IO.Path]::Combine($old, 'Addon'), $true)
+                (Invoke-WowgetDoctor -Options (New-WgOptions $dirs) -Clean).cleaned | Should -Contain $old
+            }
+
             It 'reads the client build and reports interface drift, and hints at portable targets' {
                 $game = New-WgDir $dirs @('game')
                 $addons = New-WgDir $dirs @('game', '_classic_era_', 'Interface', 'AddOns')

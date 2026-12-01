@@ -345,7 +345,12 @@ function Invoke-WowgetUndo {
         try {
             Undo-WowgetInstall $d
         } catch {
-            $kept = if ($d.OldDir) { "; the previous folders are in $($d.OldDir)" } else { '' }
+            # OldDir is empty when the install replaced nothing; one that cannot be listed counts as holding folders.
+            $kept = ''
+            $held = if ($d.OldDir -and [System.IO.Directory]::Exists($d.OldDir)) { try { @([System.IO.Directory]::GetDirectories($d.OldDir)).Count } catch { 1 } } else { 0 }
+            if ($held) {
+                $kept = "; the replaced folders are in $($d.OldDir)$(Write-WowgetRecoveryNote $d.OldDir $Name 'undo')"
+            }
             $failed.Add("$($d.Target.Name): $(Get-WowgetErrorMessage $_)$kept")
         }
     }
