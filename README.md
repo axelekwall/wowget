@@ -118,10 +118,10 @@ release over them. Add `url:` sources, pins and anything it does not recognise
 again with `wowget add` and `wowget pin`. Afterwards the old `wowget.toml` can
 be deleted. Rollback history is not carried over.
 
-The terminal UI (`wowget tui`) is gone. Every other command is still here,
-with the same names and flags. `search --limit` is now at most 50,
-`search --refresh` does nothing, and `GITHUB_TOKEN` and `WOWGET_REGISTRY_URL`
-are no longer read.
+The terminal UI (`wowget tui`) and `search --refresh` were removed; the
+addon catalogue lives on the wowget service, so there is nothing local to
+refresh. `search --limit` is now at most 50, and `GITHUB_TOKEN` and
+`WOWGET_REGISTRY_URL` are no longer read.
 
 ## Uninstall
 
@@ -229,8 +229,6 @@ authors claim, with `?` after a flavor that is not known, such as Forever,
 which WoWInterface has no marker for. GitHub results show `?`, since nothing
 about their releases is checked. A `*` column marks results already in your
 manifest. `--limit` sets the number of results, 20 by default and at most 50.
-`--refresh` is accepted and does nothing, since the catalogue lives on the
-service.
 
 Registry addons can be added by name or alias, `wowget add questie`. The
 registry also lists the folders each addon installs, which `reconcile` uses to

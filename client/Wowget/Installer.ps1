@@ -296,13 +296,14 @@ function Install-WowgetRelease {
 }
 
 # Removes the folders whose marker names $Addon. They are all moved aside first, so a locked folder
-# leaves the install whole rather than half deleted.
+# leaves the install whole rather than half deleted. With -KeepOld they stay moved aside in OldDir,
+# for the caller to delete or put back.
 function Uninstall-WowgetAddon {
-    param([Parameter(Mandatory)][string]$TargetDir, [Parameter(Mandatory)][string]$Addon)
+    param([Parameter(Mandatory)][string]$TargetDir, [Parameter(Mandatory)][string]$Addon, [switch]$KeepOld)
     $markers = Get-WowgetTargetMarkers $TargetDir
     $folders = @($markers.Values | Where-Object { $_.Status -eq 'ok' -and $_.Marker.Addon -eq $Addon } | ForEach-Object Folder | Sort-Object)
     if ($folders.Count -eq 0) {
-        return [pscustomobject]@{ Addon = $Addon; RemovedFolders = [string[]]@(); WasInstalled = $false; LeftoverDir = $null }
+        return [pscustomobject]@{ Addon = $Addon; RemovedFolders = [string[]]@(); WasInstalled = $false; LeftoverDir = $null; OldDir = $null }
     }
     try {
         $holdDir = New-WowgetTempDirectory $TargetDir '.wowget-old-'
@@ -330,8 +331,11 @@ function Uninstall-WowgetAddon {
             throw $failure
         }
     }
+    if ($KeepOld) {
+        return [pscustomobject]@{ Addon = $Addon; RemovedFolders = $moved.ToArray(); WasInstalled = $true; LeftoverDir = $null; OldDir = $holdDir }
+    }
     $leftover = if (Remove-WowgetBestEffort $holdDir) { $null } else { $holdDir }
-    return [pscustomobject]@{ Addon = $Addon; RemovedFolders = $moved.ToArray(); WasInstalled = $true; LeftoverDir = $leftover }
+    return [pscustomobject]@{ Addon = $Addon; RemovedFolders = $moved.ToArray(); WasInstalled = $true; LeftoverDir = $leftover; OldDir = $null }
 }
 
 # Deletes cached releases of $Addon that none of $Installs (installs of the addon on the targets on this

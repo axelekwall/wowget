@@ -1,7 +1,7 @@
 # Argument parsing, output, --json and exit codes. The only part of the module that writes output.
 
 $script:StringOptions = @('manifest', 'path', 'flavor', 'name', 'pin', 'target', 'game-dir', 'folder', 'limit')
-$script:BooleanOptions = @('json', 'force', 'verbose', 'help', 'version', 'prerelease', 'portable', 'adopt', 'clean', 'check', 'all-flavors', 'github', 'refresh', 'print')
+$script:BooleanOptions = @('json', 'force', 'verbose', 'help', 'version', 'prerelease', 'portable', 'adopt', 'clean', 'check', 'all-flavors', 'github', 'print')
 $script:ShortOptions = @{ t = 'target'; h = 'help' }
 $script:GlobalOptions = @('manifest', 'json', 'force', 'verbose', 'help', 'version')
 
@@ -21,7 +21,7 @@ $script:Commands = [ordered]@{
     'pin'             = @{ Flags = @(); Min = 1; Max = 2 }
     'unpin'           = @{ Flags = @(); Min = 1; Max = 1 }
     'rollback'        = @{ Flags = @('target'); Min = 1; Max = 1 }
-    'search'          = @{ Flags = @('target', 'flavor', 'all-flavors', 'github', 'limit', 'refresh'); Min = 1; Max = [int]::MaxValue }
+    'search'          = @{ Flags = @('target', 'flavor', 'all-flavors', 'github', 'limit'); Min = 1; Max = [int]::MaxValue }
     'reconcile'       = @{ Flags = @('target', 'adopt'); Min = 0; Max = 0 }
     'doctor'          = @{ Flags = @('target', 'clean'); Min = 0; Max = 0 }
     'suggest'         = @{ Flags = @('print'); Min = 0; Max = [int]::MaxValue }
@@ -535,9 +535,6 @@ function Invoke-WowgetCli {
             # Under the lock, so no self-update of another wowget is between installing and switching.
             $root = Get-WowgetInstallRoot
             if ($root) { Remove-WowgetOldVersions $root }
-        }
-        if ($key -ceq 'search' -and $values['refresh']) {
-            $Stderr.Write("wowget: note: --refresh does nothing: the addon catalogue is kept by the wowget service.`n")
         }
         $result = Invoke-WowgetCommand -Key $key -CmdArgs $rest -Values $values -Options $options
 

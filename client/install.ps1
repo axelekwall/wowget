@@ -17,7 +17,7 @@ function Install-Wowget {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '')]
     param()
     $ErrorActionPreference = 'Stop'
-    $repo = 'axelekwall/wowget'
+    $repo = '@WOWGET_RELEASE_REPO@'
     # Base64 SubjectPublicKeyInfo of the ECDSA P-256 release key.
     $publicKey = '@WOWGET_RELEASE_PUBLIC_KEY@'
     $utf8 = New-Object System.Text.UTF8Encoding $false
@@ -25,7 +25,7 @@ function Install-Wowget {
 
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'wowget: only 64-bit Windows is supported.' }
     $root = if ($env:WOWGET_INSTALL_DIR) { $env:WOWGET_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'wowget' }
-    $api = if ($env:WOWGET_API_URL) { $env:WOWGET_API_URL.TrimEnd('/') } else { 'https://wowget.axelekwall.se' }
+    $api = if ($env:WOWGET_API_URL) { $env:WOWGET_API_URL.TrimEnd('/') } else { '@WOWGET_API_URL@' }
 
     # Downloads, or copies when $From is a local path or file: URL.
     function Get-File([string]$From, [string]$To) {
