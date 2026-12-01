@@ -270,7 +270,7 @@ InModuleScope Wowget {
             [System.IO.File]::ReadAllText([System.IO.Path]::Combine($paths.era, 'Foo', 'code.lua')) | Should -Be 'v1'
             Get-WgFolders $paths.forever | Should -Be @('Bar', 'Foo', 'FooData')
             [System.IO.File]::ReadAllText($dirs.Manifest) | Should -BeExactly $before
-            Get-WowgetCachedZipPath $dirs.Cache 'Foo' 'v1' $marker.Filename | Should -Exist
+            Get-WowgetCachedZipPath $dirs.Cache 'Foo' 'github:a/Foo' 'v1' $marker.Filename | Should -Exist
 
             [System.IO.Directory]::Delete($blocker, $true)
             $updated = Invoke-WowgetUpdate -Options (New-WgOptions $dirs)
