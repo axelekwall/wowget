@@ -103,6 +103,15 @@ describe("AdminRpc.publishVersion", () => {
     expect(await rpc.publishVersion("release", document("1.9.0"))).toMatchObject({ ok: false, code: "conflict" });
   });
 
+  test("refuses a document JSON cannot hold", async () => {
+    const odd = { ...document("4.0.0"), runtime: { version: 1n, assets: {} } };
+    expect(await rpc.publishVersion("release", odd)).toEqual({
+      ok: false,
+      code: "invalid",
+      problems: ["The document is not JSON."],
+    });
+  });
+
   test("refuses a document over 64 KiB", async () => {
     const big = { ...document("4.0.0"), runtime: { version: "x".repeat(70 * 1024), assets: {} } };
     expect(await rpc.publishVersion("release", big)).toMatchObject({ ok: false, code: "invalid" });

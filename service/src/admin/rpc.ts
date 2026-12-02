@@ -97,7 +97,14 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
   async publishVersion(actor: string, document: unknown) {
     const parsed = args({ actor: Actor }, { actor });
     if (!parsed.success) return invalid(parsed.error);
-    if (new TextEncoder().encode(JSON.stringify(document) ?? "").length > MAX_DOCUMENT_BYTES) {
+    let json: string | undefined;
+    try {
+      json = JSON.stringify(document);
+    } catch {
+      // RPC also carries what JSON cannot hold, such as a bigint or a cycle.
+      return { ok: false, code: "invalid", problems: ["The document is not JSON."] };
+    }
+    if (new TextEncoder().encode(json ?? "").length > MAX_DOCUMENT_BYTES) {
       return { ok: false, code: "invalid", problems: [`The document is larger than ${MAX_DOCUMENT_BYTES} bytes.`] };
     }
     return publishVersion(this.env.DB, document, parsed.data.actor, new Date());
