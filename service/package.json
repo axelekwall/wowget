@@ -6,7 +6,7 @@
   "dependencies": {
     "fflate": "0.8.3",
     "hono": "4.13.23",
-    "valibot": "1.5.0"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-rc.6",

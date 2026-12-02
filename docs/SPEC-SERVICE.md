@@ -113,7 +113,7 @@ discovery (phase 4). The sections that describe them say so.
   goes to `.cloudflare/output/`. D1 schema changes are migrations in `service/migrations/`,
   applied by `vp run migrate:local` or `migrate:remote`, which pass the database id from the
   config to `cf d1 migrations apply`.
-- Hono for routing, Valibot for request validation.
+- Hono for routing, Zod for request validation.
 - Tests are Vitest inside the Workers runtime through `@cloudflare/vitest-plugin` (the
   renamed `@cloudflare/vitest-pool-workers`), against local D1 with the migrations applied.
   The source code takes an injected `fetch`, so tests never reach the network.
