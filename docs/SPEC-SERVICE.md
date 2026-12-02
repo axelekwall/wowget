@@ -574,9 +574,12 @@ same operations, so both validate and audit a change the same way.
 | `publishVersion(actor, document)` | stores the `/v1/version` document as `POST /admin/api/version` does; `{ ok: true, version }` |
 
 - `input` is `{ name, source, aliases, flavors, folders, description?, rank? }`
-  with no other keys; the values are then checked against the whole registry
-  as on the pages.
-- `actor` is a string of 1 to 100 characters, written to the audit row as given.
+  with no other keys, held to what the admin form can send: strings trimmed,
+  aliases and folders non-empty and without commas, at most 50 of each. The
+  values are then checked against the whole registry as on the pages.
+- `actor` is trimmed, 1 to 100 characters without control characters, and
+  written to the audit row. A disable reason is at most 500 characters, and a
+  version document at most 64 KiB, the pages' body limit.
 - A change that does not happen returns `{ ok: false, code, problems }`
   instead of throwing, since thrown errors lose their shape over RPC. `code`
   is `invalid` (arguments, registry validation, a malformed version document),

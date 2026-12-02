@@ -11,7 +11,15 @@ import {
 } from "./operations.ts";
 import { applyChange, listAudit, type Change, type Failure } from "./store.ts";
 
-const Actor = z.string().min(1).max(100);
+const Actor = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^\P{Cc}*$/u, "Must not contain control characters");
+const Reason = z.string().max(500);
+// The size limit the admin pages put on a request body.
+const MAX_DOCUMENT_BYTES = 64 * 1024;
 const Id = z.int().positive();
 const AuditLimit = z.int().min(1).max(1000).catch(200);
 
@@ -56,7 +64,7 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
   }
 
   async disableEntry(actor: string, id: number, reason: string) {
-    const parsed = args({ actor: Actor, id: Id, reason: z.string() }, { actor, id, reason });
+    const parsed = args({ actor: Actor, id: Id, reason: Reason }, { actor, id, reason });
     if (!parsed.success) return invalid(parsed.error);
     return this.#change({ action: "disable", id: parsed.data.id, reason: parsed.data.reason }, parsed.data.actor);
   }
@@ -87,9 +95,12 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
 
   /** Stores the `/v1/version` document. */
   async publishVersion(actor: string, document: unknown) {
-    const parsed = Actor.safeParse(actor);
+    const parsed = args({ actor: Actor }, { actor });
     if (!parsed.success) return invalid(parsed.error);
-    return publishVersion(this.env.DB, document, parsed.data, new Date());
+    if (new TextEncoder().encode(JSON.stringify(document) ?? "").length > MAX_DOCUMENT_BYTES) {
+      return { ok: false, code: "invalid", problems: [`The document is larger than ${MAX_DOCUMENT_BYTES} bytes.`] };
+    }
+    return publishVersion(this.env.DB, document, parsed.data.actor, new Date());
   }
 
   #change(change: Change, actor: string) {

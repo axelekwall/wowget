@@ -54,6 +54,11 @@ describe("AdminRpc entries", () => {
     const wrongType = await rpc.createEntry("someone", { ...input("Typo"), flavors: ["nope"] });
     expect(wrongType.ok === false && wrongType.problems[0]).toMatch(/^input\.flavors\.0: /);
     expect(await rpc.createEntry("", input("NoActor"))).toMatchObject({ ok: false, code: "invalid" });
+    expect(await rpc.createEntry("  ", input("NoActor"))).toMatchObject({ ok: false, code: "invalid" });
+    expect(await rpc.createEntry("a\nb", input("NoActor"))).toMatchObject({ ok: false, code: "invalid" });
+    const comma = await rpc.createEntry("someone", { ...input("Comma"), folders: ["A, B"] });
+    expect(comma.ok === false && comma.problems[0]).toMatch(/^input\.folders\.0: /);
+    expect(await rpc.createEntry("someone", { ...input("Blank"), aliases: [" "] })).toMatchObject({ ok: false });
     expect(await rpc.createEntry("someone", { ...input("Clash"), name: "Questie" })).toMatchObject({
       ok: false,
       code: "invalid",
@@ -68,6 +73,8 @@ describe("AdminRpc entries", () => {
     const first = await rpc.recheckEntry(entries[0]!.id);
     if (!first.ok) throw new Error(first.problems.join("; "));
     expect(first.instanceId).toMatch(new RegExp(`^recheck-${entries[0]!.id}-\\d{12}$`));
+    // A second call in the same minute finds the instance instead of failing to create it again.
+    expect(await rpc.recheckEntry(entries[0]!.id)).toMatchObject({ ok: true });
     expect(await rpc.recheckEntry(999_999)).toMatchObject({ ok: false, code: "not_found" });
   });
 
@@ -96,9 +103,27 @@ describe("AdminRpc.publishVersion", () => {
     expect(await rpc.publishVersion("release", document("1.9.0"))).toMatchObject({ ok: false, code: "conflict" });
   });
 
+  test("refuses a document over 64 KiB", async () => {
+    const big = { ...document("4.0.0"), runtime: { version: "x".repeat(70 * 1024), assets: {} } };
+    expect(await rpc.publishVersion("release", big)).toMatchObject({ ok: false, code: "invalid" });
+  });
+
   test("refuses a document of the wrong shape", async () => {
     const result = await rpc.publishVersion("release", { ...document("3.0.0"), app: { version: "3" } });
     expect(result).toMatchObject({ ok: false, code: "invalid" });
     expect(result.ok === false && result.problems[0]).toMatch(/^Invalid version document at app\./);
+  });
+});
+
+describe("AdminRpc entry input", () => {
+  test("is trimmed as the admin form trims it", async () => {
+    const created = await rpc.createEntry(" trimmer ", {
+      ...input("TrimAddon"),
+      name: " TrimAddon ",
+      folders: [" TrimAddon "],
+    });
+    if (!created.ok) throw new Error(created.problems.join("; "));
+    expect(await rpc.getEntry(created.id)).toMatchObject({ name: "TrimAddon", folders: ["TrimAddon"] });
+    expect(await lastAudit()).toMatchObject({ actor: "trimmer" });
   });
 });

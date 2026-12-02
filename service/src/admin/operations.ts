@@ -21,14 +21,25 @@ export const VersionSchema = z.object({
   installers: z.object({ ps1: url(), sh: url() }),
 });
 
-/** The fields of an entry an admin sets; `parseRegistry` checks the values against the whole registry. */
+// The admin form trims its fields and splits lists on commas, so an item can hold neither.
+const listItem = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .refine((s) => !s.includes(","), "Must not contain a comma");
+
+/**
+ * The fields of an entry an admin sets, held to what the admin form can send; `parseRegistry`
+ * then checks the values against the whole registry.
+ */
 export const EntryInputSchema = z.strictObject({
-  name: z.string(),
-  source: z.string(),
-  aliases: z.array(z.string()),
+  name: z.string().trim().max(100),
+  source: z.string().trim().max(300),
+  aliases: z.array(listItem).max(50),
   flavors: z.array(z.enum(FLAVORS)),
-  folders: z.array(z.string()),
-  description: z.string().optional(),
+  folders: z.array(listItem).max(50),
+  description: z.string().trim().max(1000).optional(),
   rank: z.int().optional(),
 });
 
@@ -57,8 +68,12 @@ export async function registryView(db: D1Database): Promise<{ version: number; e
   return { version: registry.version, entries: entries.map((e) => ({ ...e, check: checks.get(e.id) ?? null })) };
 }
 
+async function findEntry(db: D1Database, id: number): Promise<AdminEntry | undefined> {
+  return (await listEntries(db)).find((e) => e.id === id);
+}
+
 export async function entryView(db: D1Database, id: number): Promise<EntryView | undefined> {
-  const entry = (await listEntries(db)).find((e) => e.id === id);
+  const entry = await findEntry(db, id);
   if (!entry) return undefined;
   return { ...entry, check: (await latestChecks(db)).get(id) ?? null };
 }
@@ -69,7 +84,7 @@ export async function recheckEntry(
   id: number,
   now: number,
 ): Promise<{ ok: true; instanceId: string } | Failure> {
-  const entry = (await listEntries(env.DB)).find((e) => e.id === id);
+  const entry = await findEntry(env.DB, id);
   if (!entry) return { ok: false, code: "not_found", problems: ["No such registry entry."] };
   // The instance ID names the entry and the minute, so a double submit starts one check.
   const minute = new Date(now).toISOString().slice(0, 16).replace(/[-:T]/g, "");
