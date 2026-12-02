@@ -1,5 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, test } from "vite-plus/test";
+import { publishVersion } from "../src/admin/operations.ts";
 import { createApp } from "../src/index.ts";
 
 const rpc = exports.AdminRpc;
@@ -101,6 +102,30 @@ describe("AdminRpc.publishVersion", () => {
     const served = await createApp().request("/v1/version", {}, env);
     expect(await served.json()).toEqual(document("2.0.0"));
     expect(await rpc.publishVersion("release", document("1.9.0"))).toMatchObject({ ok: false, code: "conflict" });
+  });
+
+  test("does not overwrite a newer version published while it checked", async () => {
+    expect(await rpc.publishVersion("release", document("5.0.0"))).toMatchObject({ ok: true });
+    let raced = false;
+    // A database whose first batch lands after another publication of a newer version.
+    const db = new Proxy(env.DB, {
+      get(target, key) {
+        if (key !== "batch") return Reflect.get(target, key).bind(target);
+        return async (statements: D1PreparedStatement[]) => {
+          if (!raced) {
+            raced = true;
+            await publishVersion(env.DB, document("5.2.0"), "release", new Date());
+          }
+          return target.batch(statements);
+        };
+      },
+    });
+    expect(await publishVersion(db, document("5.1.0"), "release", new Date())).toMatchObject({
+      ok: false,
+      code: "conflict",
+    });
+    const stored = await env.DB.prepare("SELECT body FROM app_version WHERE id = 1").first<{ body: string }>();
+    expect(JSON.parse(stored!.body).app.version).toBe("5.2.0");
   });
 
   test("refuses a document JSON cannot hold", async () => {

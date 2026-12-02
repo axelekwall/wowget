@@ -115,22 +115,37 @@ export async function publishVersion(
     return { ok: false, code: "invalid", problems: [problem] };
   }
   const version = parsed.data.app.version;
-  const current = await db.prepare("SELECT body FROM app_version WHERE id = 1").first<{ body: string }>();
-  if (current) {
-    const stored = (JSON.parse(current.body) as { app: { version: string } }).app.version;
-    if (compareVersions(version, stored) < 0) {
-      return { ok: false, code: "conflict", problems: [`${stored} is already announced; ${version} is older.`] };
+  const at = now.toISOString();
+  // D1 has no interactive transactions: the guard fails the batch, which then writes nothing, when
+  // another publication landed after the read; the next attempt compares against that one.
+  for (let attempt = 0; ; attempt++) {
+    const current = await db.prepare("SELECT body FROM app_version WHERE id = 1").first<{ body: string }>();
+    if (current) {
+      const stored = (JSON.parse(current.body) as { app: { version: string } }).app.version;
+      if (compareVersions(version, stored) < 0) {
+        return { ok: false, code: "conflict", problems: [`${stored} is already announced; ${version} is older.`] };
+      }
+    }
+    try {
+      await db.batch([
+        db
+          .prepare(
+            "SELECT CASE WHEN (SELECT body FROM app_version WHERE id = 1) IS ? THEN 1 ELSE json('version changed') END",
+          )
+          .bind(current?.body ?? null),
+        db
+          .prepare(
+            `INSERT INTO app_version (id, body, updated_at) VALUES (1, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`,
+          )
+          .bind(JSON.stringify(parsed.data), at),
+        audit(db, at, actor, "publish", null, { version }),
+      ]);
+      break;
+    } catch (err) {
+      const after = await db.prepare("SELECT body FROM app_version WHERE id = 1").first<{ body: string }>();
+      if (attempt >= 2 || after?.body === current?.body) throw err;
     }
   }
-  const at = now.toISOString();
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO app_version (id, body, updated_at) VALUES (1, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`,
-      )
-      .bind(JSON.stringify(parsed.data), at),
-    audit(db, at, actor, "publish", null, { version }),
-  ]);
   return { ok: true, version };
 }
