@@ -201,6 +201,19 @@ describe("POST /admin/api/version", () => {
     expect(audit).toEqual({ actor: "release", action: "publish" });
   });
 
+  test("stores the document in schema order without unknown keys", async () => {
+    const { installers, runtime, app: appPart } = document;
+    const shuffled = {
+      installers,
+      extra: true,
+      runtime,
+      app: { sha256: appPart.sha256, url: appPart.url, version: "1.2.5" },
+    };
+    expect((await publish(shuffled)).status).toBe(200);
+    const row = await env.DB.prepare("SELECT body FROM app_version WHERE id = 1").first<{ body: string }>();
+    expect(row!.body).toBe(JSON.stringify({ ...document, app: { ...document.app, version: "1.2.5" } }));
+  });
+
   test("refuses an older version than the one announced, and accepts the same one again", async () => {
     expect((await publish({ ...document, app: { ...document.app, version: "1.3.0" } })).status).toBe(200);
     const older = await publish(document);

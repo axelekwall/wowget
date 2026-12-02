@@ -1,4 +1,4 @@
-import * as v from "valibot";
+import * as z from "zod";
 import { loadBundles, saveBundles } from "./cache.ts";
 import { WowgetError } from "./errors.ts";
 import { isFlavor, type Flavor } from "./flavor.ts";
@@ -12,14 +12,14 @@ import { wowiSource } from "./sources/wowi.ts";
 export const MAX_ITEMS = 20;
 export const RESOLVE_MAX_AGE_MS = 10 * 60 * 1000;
 
-const ItemSchema = v.object({
-  source: v.pipe(v.string(), v.maxLength(300)),
-  flavor: v.string(),
-  prerelease: v.optional(v.boolean(), false),
-  pin: v.optional(v.nullable(v.pipe(v.string(), v.minLength(1), v.maxLength(300))), null),
+export const ItemSchema = z.object({
+  source: z.string().max(300),
+  flavor: z.string(),
+  prerelease: z.boolean().default(false),
+  pin: z.string().min(1).max(300).nullable().default(null),
 });
 
-export const ResolveRequestSchema = v.object({ items: v.array(v.unknown()) });
+export const ResolveRequestSchema = z.object({ items: z.array(z.unknown()) });
 
 export type ItemError = { code: "bad_request" | "source" | "flavor" | "upstream" | "internal"; message: string };
 
@@ -94,11 +94,11 @@ function toResult(resolved: Resolved, registry: Map<string, RegistryEntry>): Res
 
 /** Validates one request item into a job, or the reason it cannot be resolved. */
 function prepare(raw: unknown, index: number): Job | ItemError {
-  const parsed = v.safeParse(ItemSchema, raw);
+  const parsed = ItemSchema.safeParse(raw);
   if (!parsed.success) {
-    return { code: "bad_request", message: `Item ${index + 1}: ${parsed.issues[0]?.message ?? "invalid item"}.` };
+    return { code: "bad_request", message: `Item ${index + 1}: ${parsed.error.issues[0]?.message ?? "invalid item"}.` };
   }
-  const { source: raw_source, flavor, prerelease, pin } = parsed.output;
+  const { source: raw_source, flavor, prerelease, pin } = parsed.data;
   if (!isFlavor(flavor)) return { code: "bad_request", message: `Unknown flavor "${flavor}".` };
   // The pin becomes part of a GitHub API path; dot segments would reach other endpoints with the service token.
   if (pin?.split("/").some((s) => s === "." || s === "..")) {

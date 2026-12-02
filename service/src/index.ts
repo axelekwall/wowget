@@ -1,7 +1,6 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
-import * as v from "valibot";
 import { adminApp } from "./admin/routes.tsx";
 import { apiError } from "./api-error.ts";
 import type { Env } from "./env.ts";
@@ -79,9 +78,9 @@ export function createApp(options: AppOptions = {}) {
       } catch {
         return apiError(c, 400, "bad_request", "The request body is not valid JSON.");
       }
-      const parsed = v.safeParse(ResolveRequestSchema, body);
+      const parsed = ResolveRequestSchema.safeParse(body);
       if (!parsed.success) return apiError(c, 400, "bad_request", 'Expected { "items": [ ... ] }.');
-      const { items } = parsed.output;
+      const { items } = parsed.data;
       if (items.length > MAX_ITEMS) return apiError(c, 413, "too_large", `At most ${MAX_ITEMS} items per request.`);
 
       const { entries } = await loadRegistry(c.env.DB);

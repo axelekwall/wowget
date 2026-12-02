@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Child } from "hono/jsx";
 import { csrf } from "hono/csrf";
-import * as v from "valibot";
+import * as z from "zod";
 import { apiError } from "../api-error.ts";
 import type { Env } from "../env.ts";
 import { isFlavor, type Flavor } from "../flavor.ts";
@@ -17,17 +17,20 @@ const MAX_ADMIN_BODY_BYTES = 64 * 1024;
 
 type AdminEnv = { Bindings: Env; Variables: { actor: "admin" | "release" } };
 
-const Asset = v.object({ url: v.pipe(v.string(), v.url()), sha256: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/)) });
+// z.url() trims and rewrites the value; the document is stored as given, so only check it parses.
+const url = () => z.string().refine((s) => URL.canParse(s), "Invalid URL");
+const sha256 = () => z.string().regex(/^[0-9a-f]{64}$/);
+const Asset = z.object({ url: url(), sha256: sha256() });
 
 /** The `/v1/version` document the release workflow publishes. */
-export const VersionSchema = v.object({
-  app: v.object({
-    version: v.pipe(v.string(), v.regex(/^\d+\.\d+\.\d+$/)),
-    url: v.pipe(v.string(), v.url()),
-    sha256: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/)),
+export const VersionSchema = z.object({
+  app: z.object({
+    version: z.string().regex(/^\d+\.\d+\.\d+$/),
+    url: url(),
+    sha256: sha256(),
   }),
-  runtime: v.object({ version: v.string(), assets: v.record(v.string(), Asset) }),
-  installers: v.object({ ps1: v.pipe(v.string(), v.url()), sh: v.pipe(v.string(), v.url()) }),
+  runtime: z.object({ version: z.string(), assets: z.record(z.string(), Asset) }),
+  installers: z.object({ ps1: url(), sh: url() }),
 });
 
 /** Compares two x.y.z versions numerically. */
@@ -240,29 +243,29 @@ export function adminApp(options: { now: () => number }) {
     } catch {
       return apiError(c, 400, "bad_request", "The request body is not valid JSON.");
     }
-    const parsed = v.safeParse(VersionSchema, body);
+    const parsed = VersionSchema.safeParse(body);
     if (!parsed.success) {
-      const issue = parsed.issues[0];
-      const path = issue.path?.map((p) => p.key).join(".") ?? "";
+      const issue = parsed.error.issues[0]!;
+      const path = issue.path.join(".");
       return apiError(c, 400, "bad_request", `Invalid version document${path ? ` at ${path}` : ""}: ${issue.message}`);
     }
     const current = await c.env.DB.prepare("SELECT body FROM app_version WHERE id = 1").first<{ body: string }>();
     if (current) {
       const stored = (JSON.parse(current.body) as { app: { version: string } }).app.version;
-      if (compareVersions(parsed.output.app.version, stored) < 0) {
-        return apiError(c, 409, "conflict", `${stored} is already announced; ${parsed.output.app.version} is older.`);
+      if (compareVersions(parsed.data.app.version, stored) < 0) {
+        return apiError(c, 409, "conflict", `${stored} is already announced; ${parsed.data.app.version} is older.`);
       }
     }
     const at = now().toISOString();
-    const document = JSON.stringify(parsed.output);
+    const document = JSON.stringify(parsed.data);
     await c.env.DB.batch([
       c.env.DB.prepare(
         `INSERT INTO app_version (id, body, updated_at) VALUES (1, ?, ?)
          ON CONFLICT (id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`,
       ).bind(document, at),
-      audit(c.env.DB, at, actor(c), "publish", null, { version: parsed.output.app.version }),
+      audit(c.env.DB, at, actor(c), "publish", null, { version: parsed.data.app.version }),
     ]);
-    return c.json({ version: parsed.output.app.version });
+    return c.json({ version: parsed.data.app.version });
   });
 
   return app;
