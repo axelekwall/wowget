@@ -68,7 +68,10 @@ export type Change =
   | { action: "enable"; id: number }
   | { action: "delete"; id: number };
 
-export type ChangeResult = { ok: true; id: number } | { ok: false; problems: string[] };
+/** Why an admin operation did nothing: bad input, a missing entry, or a concurrent change. */
+export type Failure = { ok: false; code: "invalid" | "not_found" | "conflict"; problems: string[] };
+
+export type ChangeResult = { ok: true; id: number } | Failure;
 
 function toRaw(e: RegistryEntry): Record<string, unknown> {
   const raw: Record<string, unknown> = {
@@ -105,14 +108,15 @@ export async function applyChange(db: D1Database, change: Change, actor: string,
   const [entries, version] = await Promise.all([listEntries(db), readVersion(db)]);
   const at = now.toISOString();
   const target = change.action === "add" ? undefined : entries.find((e) => e.id === change.id);
-  if (change.action !== "add" && !target) return { ok: false, problems: ["No such registry entry."] };
+  if (change.action !== "add" && !target)
+    return { ok: false, code: "not_found", problems: ["No such registry entry."] };
 
   let next: RegistryEntry | undefined;
   if (change.action === "add") next = entryFromInput(change.input, undefined);
   else if (change.action === "edit") next = entryFromInput(change.input, target!.disabled);
   else if (change.action === "disable") {
     const reason = change.reason.replace(/\s+/g, " ").trim();
-    if (!reason) return { ok: false, problems: ["A disabled entry needs a reason."] };
+    if (!reason) return { ok: false, code: "invalid", problems: ["A disabled entry needs a reason."] };
     next = { ...target!, disabled: reason };
   } else if (change.action === "enable") {
     next = { ...target! };
@@ -122,11 +126,16 @@ export async function applyChange(db: D1Database, change: Change, actor: string,
   if (next) {
     const others0 = entries.filter((e) => e.id !== target?.id);
     const clash = others0.find((e) => e.source.toLowerCase() === next!.source.toLowerCase());
-    if (clash) return { ok: false, problems: [`source "${next.source}" is already used by ${clash.name}`] };
+    if (clash)
+      return { ok: false, code: "invalid", problems: [`source "${next.source}" is already used by ${clash.name}`] };
     const others = entries.filter((e) => e.id !== target?.id);
     const { problems } = parseRegistry({ addon: [...others, next].map(toRaw) }, { strict: true });
     if (problems.length)
-      return { ok: false, problems: problems.map((p) => p.replace(/^addon #\d+(?: \([^)]*\))?: /, "")) };
+      return {
+        ok: false,
+        code: "invalid",
+        problems: problems.map((p) => p.replace(/^addon #\d+(?: \([^)]*\))?: /, "")),
+      };
   }
 
   // D1 has no interactive transactions: the batch fails, and writes nothing, when another change
@@ -206,7 +215,11 @@ export async function applyChange(db: D1Database, change: Change, actor: string,
     results = await db.batch<{ id: number }>(statements);
   } catch (err) {
     if ((await readVersion(db)) !== version) {
-      return { ok: false, problems: ["The registry changed while this was saved; check the entry and try again."] };
+      return {
+        ok: false,
+        code: "conflict",
+        problems: ["The registry changed while this was saved; check the entry and try again."],
+      };
     }
     throw err;
   }

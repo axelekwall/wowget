@@ -543,7 +543,8 @@ CREATE TABLE audit (
     counters only.
 - Every change writes an audit row: time, actor, action, entry. The actor is
   `admin` for the admin pages, `registry-check` for the scheduled registry
-  check, or `release` for version publication.
+  check, `release` for version publication through `/admin/api/version`, or
+  the actor an RPC caller names (see "Admin RPC").
 - `POST /admin/api/version` takes the `/v1/version` document as its body,
   checks its shape and stores it as the one `app_version` row. A version older
   than the stored one is refused with `409 conflict`; the same version again
@@ -552,6 +553,41 @@ CREATE TABLE audit (
   release key; prereleases are not announced. A failed announcement fails the
   job, and a rerun skips the existing release and announces again. Scheduled jobs use Cloudflare bindings and
   record their results directly in D1.
+
+### Admin RPC
+
+The admin operations are also a `WorkerEntrypoint`, the named export
+`AdminRpc`, for a separate admin Worker that will reach it through a service
+binding and replace the pages above. It has no route: only a Worker bound to
+it can call it. Nothing binds to it yet. The pages and the entrypoint call the
+same operations, so both validate and audit a change the same way.
+
+| Method | Does |
+|---|---|
+| `listEntries()` | `{ version, entries }`: the registry version and every entry in rank order, each with its latest check (`check`, or null) |
+| `getEntry(id)` | one entry with its latest check, or null |
+| `createEntry(actor, input)` | adds an entry; `{ ok: true, id }` |
+| `updateEntry(actor, id, input)` | replaces an entry's name, source, aliases, flavors, folders, description and, when given, rank |
+| `disableEntry(actor, id, reason)`, `enableEntry(actor, id)`, `deleteEntry(actor, id)` | as the pages' actions |
+| `recheckEntry(id)` | starts a `REGISTRY_CHECK` instance for the entry; `{ ok: true, instanceId }`. One per entry and minute, as on the pages. Not audited, as on the pages: the check records its own result. |
+| `auditLog(limit = 200)` | the latest audit rows, newest first; `limit` from 1 to 1000 |
+| `publishVersion(actor, document)` | stores the `/v1/version` document as `POST /admin/api/version` does; `{ ok: true, version }` |
+
+- `input` is `{ name, source, aliases, flavors, folders, description?, rank? }`
+  with no other keys, held to what the admin form can send: strings trimmed,
+  aliases and folders non-empty and without commas, at most 50 of each. The
+  values are then checked against the whole registry as on the pages.
+- `actor` is trimmed, 1 to 100 characters without control characters, and
+  written to the audit row. A disable reason is at most 500 characters, and a
+  version document at most 64 KiB, the pages' body limit.
+- A change that does not happen returns `{ ok: false, code, problems }`
+  instead of throwing, since thrown errors lose their shape over RPC. `code`
+  is `invalid` (arguments, registry validation, a malformed version document),
+  `not_found` or `conflict` (another change landed first, or an older
+  version than the one announced). Reads never throw on their arguments: an
+  invalid id finds nothing, and an invalid limit is the default.
+- The service deploys before any Worker bound to it whenever these methods
+  change.
 
 ## Repository and deployment
 

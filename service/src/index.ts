@@ -158,6 +158,7 @@ export function createApp(options: AppOptions = {}) {
   return app;
 }
 
+export { AdminRpc } from "./admin/rpc.ts";
 export { CatalogueImport } from "./catalogue/workflow.ts";
 export { RegistryCheck } from "./registry-check/workflow.ts";
 

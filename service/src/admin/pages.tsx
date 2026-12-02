@@ -1,6 +1,7 @@
 import type { Child } from "hono/jsx";
 import { FLAVORS } from "../flavor.ts";
 import type { CheckResult } from "../registry-check/record.ts";
+import type { EntryView } from "./operations.ts";
 import type { AdminEntry, AuditRow, EntryInput } from "./store.ts";
 
 const STYLE = `
@@ -55,12 +56,7 @@ export function Layout(props: { title: string; children: Child; signedIn?: boole
   );
 }
 
-export function RegistryList(props: {
-  entries: AdminEntry[];
-  checks: Map<number, CheckResult>;
-  query: string;
-  version: number;
-}) {
+export function RegistryList(props: { entries: EntryView[]; query: string; version: number }) {
   const q = props.query.toLowerCase();
   const shown = q
     ? props.entries.filter((e) =>
@@ -99,7 +95,7 @@ export function RegistryList(props: {
               <td>{e.flavors.join(", ")}</td>
               <td>{e.folders.join(", ")}</td>
               <td>
-                <CheckSummary check={props.checks.get(e.id)} />
+                <CheckSummary check={e.check ?? undefined} />
               </td>
             </tr>
           ))}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { VersionSchema } from "../src/admin/routes.tsx";
+import { VersionSchema } from "../src/admin/operations.ts";
 import { ItemSchema, ResolveRequestSchema } from "../src/resolve.ts";
 
 describe("resolve item schema", () => {
