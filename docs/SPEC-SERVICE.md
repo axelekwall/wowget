@@ -34,10 +34,11 @@ discovery (phase 4). The sections that describe them say so.
 
 - Cloudflare Workers, TypeScript, in `service/` in this repository, deployed
   with the `cf` CLI from `service/cloudflare.config.ts`.
-- **One origin**, `https://wowget.oaew.dev`, the default
-  `WOWGET_API_URL` of upstream's client releases. `wowget.axelekwall.se`, the
-  service's first domain, serves the same Worker for clients and installers
-  released before the move; it stays until those are no longer in use. The Worker answers it as a Workers Custom Domain on the
+- **One origin**, `https://wowget.aews.dev`, the default
+  `WOWGET_API_URL` of upstream's client releases. The service's earlier
+  domains, `wowget.oaew.dev` and `wowget.axelekwall.se`, serve the same Worker
+  for clients and installers released before each move; they stay until those
+  are no longer in use. The Worker answers it as a Workers Custom Domain on the
   maintainer's zone, and routes by path: the API under `/v1`, the public web
   catalogue and dashboard at the root, the admin interface under `/admin`.
   One origin keeps dashboard cookies, the passkey relying party and device
@@ -130,10 +131,10 @@ discovery (phase 4). The sections that describe them say so.
   change. On a push to `main` it then applies the D1 migrations (`vp run migrate:remote`) and
   deploys the build it checked (`vp run deploy:prebuilt`, `cf deploy --prebuilt --mode
   production`). Pushes queue in one concurrency group, so deployments run in order.
-- `cloudflare.config.ts` serves the Worker on its custom domains only (`wowget.oaew.dev`
-  upstream, plus the legacy `wowget.axelekwall.se`): `workersDev` and `previewUrls` are off. It reads the account id, the D1 database id
+- `cloudflare.config.ts` serves the Worker on its custom domains only (`wowget.aews.dev`
+  upstream, plus the legacy `wowget.oaew.dev` and `wowget.axelekwall.se`): `workersDev` and `previewUrls` are off. It reads the account id, the D1 database id
   and the domain from `CLOUDFLARE_ACCOUNT_ID`, `WOWGET_D1_DATABASE_ID` and `WOWGET_DOMAIN`, and
-  falls back to upstream's for each one that is unset or empty. The legacy domain is upstream's
+  falls back to upstream's for each one that is unset or empty. The legacy domains are upstream's
   only: a fork that sets `WOWGET_DOMAIN` gets that one domain.
 
 ### Deviations in phases 0 to 2

@@ -22,7 +22,7 @@ param(
     [string]$PublicKeyPath = ([System.IO.Path]::Combine($PSScriptRoot, 'release-public-key.txt')),
     [Parameter(Mandatory)][string]$RegistryJson,
     [string]$ReleaseRepo = 'axelekwall/wowget',
-    [string]$ServiceUrl = 'https://wowget.oaew.dev'
+    [string]$ServiceUrl = 'https://wowget.aews.dev'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0

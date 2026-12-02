@@ -11,8 +11,8 @@ export interface DeployTarget {
 export const upstreamTarget: DeployTarget = {
   accountId: "dc81c09d23d92dc2320122dd5ef64c08",
   databaseId: "3a6adba9-16e3-419b-a3c4-c78f6882ac6b",
-  domain: "wowget.oaew.dev",
-  legacyDomains: ["wowget.axelekwall.se"],
+  domain: "wowget.aews.dev",
+  legacyDomains: ["wowget.oaew.dev", "wowget.axelekwall.se"],
 };
 
 /**
