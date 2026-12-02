@@ -124,7 +124,7 @@ function Get-WowgetGameDirCandidates {
 }
 
 # The service without WOWGET_API_URL. build-release.ps1 replaces it with the release's service.
-$script:DefaultApiUrl = 'https://wowget.oaew.dev'
+$script:DefaultApiUrl = 'https://wowget.aews.dev'
 
 # The service base URL, or 'off' when WOWGET_API_URL=off.
 function Get-WowgetApiUrl {

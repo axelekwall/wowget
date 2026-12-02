@@ -82,7 +82,7 @@ InModuleScope Wowget {
                 $text = Get-Content -Raw ([System.IO.Path]::Combine($script:WgBuild, $installer))
                 $text | Should -Match ([regex]::Escape($script:WgPublicKey))
                 $text | Should -Match "'axelekwall/wowget'"
-                $text | Should -Match 'https://wowget\.oaew\.dev\b'
+                $text | Should -Match 'https://wowget\.aews\.dev\b'
                 $text | Should -Not -Match '@WOWGET_(RELEASE_PUBLIC_KEY|RELEASE_REPO|API_URL)@'
             }
         }

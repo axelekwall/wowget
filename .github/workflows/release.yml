@@ -38,7 +38,7 @@ env:
   TAG: ${{ inputs.tag || (github.event_name == 'pull_request' && 'v0.0.0-ci') || github.ref_name }}
   # The service the release takes its registry from, announces itself to and makes the client's
   # default: the repository variable WOWGET_DOMAIN, else upstream's.
-  SERVICE_URL: https://${{ vars.WOWGET_DOMAIN || 'wowget.oaew.dev' }}
+  SERVICE_URL: https://${{ vars.WOWGET_DOMAIN || 'wowget.aews.dev' }}
 
 jobs:
   build:
