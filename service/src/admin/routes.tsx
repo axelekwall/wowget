@@ -2,47 +2,18 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Child } from "hono/jsx";
 import { csrf } from "hono/csrf";
-import * as z from "zod";
 import { apiError } from "../api-error.ts";
 import type { Env } from "../env.ts";
 import { isFlavor, type Flavor } from "../flavor.ts";
-import { loadRegistry } from "../registry.ts";
 import { ipHash } from "../ratelimit.ts";
-import { latestChecks } from "../registry-check/record.ts";
 import { bearer, endSession, sameSecret, startSession, validSession } from "./auth.ts";
 import { AuditList, EntryForm, EntryPage, Layout, LoginPage, RegistryList } from "./pages.tsx";
-import { applyChange, audit, listAudit, listEntries, type Change, type EntryInput } from "./store.ts";
+import { entryView, publishVersion, recheckEntry, registryView } from "./operations.ts";
+import { applyChange, listAudit, type Change, type EntryInput } from "./store.ts";
 
 const MAX_ADMIN_BODY_BYTES = 64 * 1024;
 
 type AdminEnv = { Bindings: Env; Variables: { actor: "admin" | "release" } };
-
-// z.url() trims and rewrites the value; the document is stored as given, so only check it parses.
-const url = () => z.string().refine((s) => URL.canParse(s), "Invalid URL");
-const sha256 = () => z.string().regex(/^[0-9a-f]{64}$/);
-const Asset = z.object({ url: url(), sha256: sha256() });
-
-/** The `/v1/version` document the release workflow publishes. */
-export const VersionSchema = z.object({
-  app: z.object({
-    version: z.string().regex(/^\d+\.\d+\.\d+$/),
-    url: url(),
-    sha256: sha256(),
-  }),
-  runtime: z.object({ version: z.string(), assets: z.record(z.string(), Asset) }),
-  installers: z.object({ ps1: url(), sh: url() }),
-});
-
-/** Compares two x.y.z versions numerically. */
-export function compareVersions(a: string, b: string): number {
-  const pa = a.split(".").map(Number);
-  const pb = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return Math.sign(d);
-  }
-  return 0;
-}
 
 function list(value: string | undefined): string[] {
   return (value ?? "")
@@ -138,16 +109,8 @@ export function adminApp(options: { now: () => number }) {
   app.get("/", (c) => c.redirect("/admin/registry"));
 
   app.get("/registry", async (c) => {
-    const [entries, registry, checks] = await Promise.all([
-      listEntries(c.env.DB),
-      loadRegistry(c.env.DB),
-      latestChecks(c.env.DB),
-    ]);
-    return page(
-      c,
-      "Registry",
-      <RegistryList entries={entries} checks={checks} query={c.req.query("q") ?? ""} version={registry.version} />,
-    );
+    const { version, entries } = await registryView(c.env.DB);
+    return page(c, "Registry", <RegistryList entries={entries} query={c.req.query("q") ?? ""} version={version} />);
   });
 
   app.get("/registry/new", (c) =>
@@ -168,40 +131,30 @@ export function adminApp(options: { now: () => number }) {
     );
   });
 
-  const entryById = async (c: Context<AdminEnv>) => {
-    const id = Number(c.req.param("id"));
-    return (await listEntries(c.env.DB)).find((e) => e.id === id);
-  };
-  const checkOf = async (c: Context<AdminEnv>, id: number) => (await latestChecks(c.env.DB)).get(id);
+  const entryById = (c: Context<AdminEnv>) => entryView(c.env.DB, Number(c.req.param("id")));
+  const notFound = (c: Context<AdminEnv>) => page(c, "Not found", <p>No such registry entry.</p>, 404);
 
   app.post("/registry/:id{[0-9]+}/recheck", async (c) => {
-    const entry = await entryById(c);
-    if (!entry) return page(c, "Not found", <p>No such registry entry.</p>, 404);
-    // The instance ID names the entry and the minute, so a double submit starts one check.
-    const minute = new Date(options.now()).toISOString().slice(0, 16).replace(/[-:T]/g, "");
-    const id = `recheck-${entry.id}-${minute}`;
-    const exists = await c.env.REGISTRY_CHECK.get(id).then(
-      () => true,
-      () => false,
-    );
-    if (!exists) await c.env.REGISTRY_CHECK.create({ id, params: { entryIds: [entry.id] } });
-    return c.redirect(`/admin/registry/${entry.id}?recheck=1`, 303);
+    const id = Number(c.req.param("id"));
+    const result = await recheckEntry(c.env, id, options.now());
+    if (!result.ok) return notFound(c);
+    return c.redirect(`/admin/registry/${id}?recheck=1`, 303);
   });
 
   app.get("/registry/:id{[0-9]+}", async (c) => {
     const entry = await entryById(c);
-    if (!entry) return page(c, "Not found", <p>No such registry entry.</p>, 404);
+    if (!entry) return notFound(c);
     const notice = c.req.query("recheck") ? "A check has started; reload in a minute to see its result." : undefined;
     return page(
       c,
       entry.name,
-      <EntryPage entry={entry} check={await checkOf(c, entry.id)} input={entry} problems={[]} notice={notice} />,
+      <EntryPage entry={entry} check={entry.check ?? undefined} input={entry} problems={[]} notice={notice} />,
     );
   });
 
   app.post("/registry/:id{[0-9]+}", async (c) => {
     const entry = await entryById(c);
-    if (!entry) return page(c, "Not found", <p>No such registry entry.</p>, 404);
+    if (!entry) return notFound(c);
     const { input, problems } = await readEntryForm(c);
     const result = problems.length
       ? { ok: false as const, problems }
@@ -210,14 +163,14 @@ export function adminApp(options: { now: () => number }) {
     return page(
       c,
       entry.name,
-      <EntryPage entry={entry} check={await checkOf(c, entry.id)} input={input} problems={result.problems} />,
+      <EntryPage entry={entry} check={entry.check ?? undefined} input={input} problems={result.problems} />,
       400,
     );
   });
 
   app.post("/registry/:id{[0-9]+}/:action{disable|enable|delete}", async (c) => {
     const entry = await entryById(c);
-    if (!entry) return page(c, "Not found", <p>No such registry entry.</p>, 404);
+    if (!entry) return notFound(c);
     const action = c.req.param("action") as "disable" | "enable" | "delete";
     let change: Change;
     if (action === "disable") {
@@ -229,7 +182,7 @@ export function adminApp(options: { now: () => number }) {
     return page(
       c,
       entry.name,
-      <EntryPage entry={entry} check={await checkOf(c, entry.id)} input={entry} problems={result.problems} />,
+      <EntryPage entry={entry} check={entry.check ?? undefined} input={entry} problems={result.problems} />,
       400,
     );
   });
@@ -243,29 +196,12 @@ export function adminApp(options: { now: () => number }) {
     } catch {
       return apiError(c, 400, "bad_request", "The request body is not valid JSON.");
     }
-    const parsed = VersionSchema.safeParse(body);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0]!;
-      const path = issue.path.join(".");
-      return apiError(c, 400, "bad_request", `Invalid version document${path ? ` at ${path}` : ""}: ${issue.message}`);
-    }
-    const current = await c.env.DB.prepare("SELECT body FROM app_version WHERE id = 1").first<{ body: string }>();
-    if (current) {
-      const stored = (JSON.parse(current.body) as { app: { version: string } }).app.version;
-      if (compareVersions(parsed.data.app.version, stored) < 0) {
-        return apiError(c, 409, "conflict", `${stored} is already announced; ${parsed.data.app.version} is older.`);
-      }
-    }
-    const at = now().toISOString();
-    const document = JSON.stringify(parsed.data);
-    await c.env.DB.batch([
-      c.env.DB.prepare(
-        `INSERT INTO app_version (id, body, updated_at) VALUES (1, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`,
-      ).bind(document, at),
-      audit(c.env.DB, at, actor(c), "publish", null, { version: parsed.data.app.version }),
-    ]);
-    return c.json({ version: parsed.data.app.version });
+    const result = await publishVersion(c.env.DB, body, actor(c), now());
+    if (result.ok) return c.json({ version: result.version });
+    const [message = ""] = result.problems;
+    return result.code === "conflict"
+      ? apiError(c, 409, "conflict", message)
+      : apiError(c, 400, "bad_request", message);
   });
 
   return app;
