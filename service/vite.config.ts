@@ -1,8 +1,7 @@
-import { join } from "node:path"
-
+import { d1TestMigrations } from "@axelekwall/app-kit/sqlite/vitest"
 import { fmt, lint } from "@axelekwall/app-kit/vite-plus"
 import { cloudflare } from "@cloudflare/vite-plugin"
-import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin"
+import { cloudflareTest } from "@cloudflare/vitest-plugin"
 import { defineConfig } from "vite-plus"
 
 export default defineConfig({
@@ -18,7 +17,7 @@ export default defineConfig({
             config: true,
             miniflare: {
               bindings: {
-                TEST_MIGRATIONS: await readD1Migrations(join(import.meta.dirname, "migrations")),
+                TEST_MIGRATIONS: await d1TestMigrations(import.meta.dirname),
               },
             },
           })),

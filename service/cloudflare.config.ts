@@ -22,7 +22,7 @@ export default defineConfig({
     workersDev: false,
     previewUrls: false,
     env: {
-      // Migrations live in ./migrations, the default of `cf d1 migrations apply`.
+      // Migrations live in ./migrations, one folder each; scripts/migrate.ts applies them.
       DB: bindings.d1({
         name: "wowget",
         id: target.databaseId,

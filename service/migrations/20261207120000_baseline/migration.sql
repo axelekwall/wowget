@@ -1,3 +1,156 @@
+-- The schema and seed of the four migrations production applied before the move to one
+-- migration per folder: 0001_init, 0002_registry, 0003_registry_import, 0004_registry_checks.
+
+-- From 0001_init.sql
+-- The release metadata /v1/version serves, as the JSON body. One row.
+CREATE TABLE app_version (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  body TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Upstream responses for /v1/resolve (key: source, prerelease, pin) and GitHub search
+-- (key: query). body is a JSON object of URL -> { etag, lastModified, body, fetchedAt }.
+CREATE TABLE upstream_cache (
+  key TEXT PRIMARY KEY,
+  body TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX upstream_cache_updated ON upstream_cache (updated_at);
+
+-- The WoWInterface catalogue, as projected in SPEC-SEARCH.md. versions and folders are JSON
+-- arrays; search_text is the normalised name and folder names, space-separated.
+CREATE TABLE catalogue (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  author TEXT,
+  version TEXT,
+  updated_at TEXT,
+  downloads_monthly INTEGER NOT NULL DEFAULT 0,
+  versions TEXT NOT NULL DEFAULT '[]',
+  -- Flavors named by `versions`, one bit per flavor in the service's FLAVORS order, so search
+  -- can filter by flavor before it caps candidates.
+  flavors INTEGER NOT NULL DEFAULT 0,
+  folders TEXT NOT NULL DEFAULT '[]',
+  url TEXT,
+  search_text TEXT NOT NULL
+);
+
+-- Substring search over search_text: the trigram tokenizer serves LIKE '%word%' from the index
+-- for words of three or more characters.
+CREATE VIRTUAL TABLE catalogue_fts USING fts5(
+  search_text,
+  content = 'catalogue',
+  content_rowid = 'id',
+  tokenize = 'trigram'
+);
+
+CREATE TRIGGER catalogue_fts_insert AFTER INSERT ON catalogue BEGIN
+  INSERT INTO catalogue_fts (rowid, search_text) VALUES (new.id, new.search_text);
+END;
+CREATE TRIGGER catalogue_fts_delete AFTER DELETE ON catalogue BEGIN
+  INSERT INTO catalogue_fts (catalogue_fts, rowid, search_text) VALUES ('delete', old.id, old.search_text);
+END;
+CREATE TRIGGER catalogue_fts_update AFTER UPDATE ON catalogue BEGIN
+  INSERT INTO catalogue_fts (catalogue_fts, rowid, search_text) VALUES ('delete', old.id, old.search_text);
+  INSERT INTO catalogue_fts (rowid, search_text) VALUES (new.id, new.search_text);
+END;
+
+-- Catalogue imports. An import stages its changed rows and removed ids, then applies them by
+-- moving its status from 'staging' to 'applied' (see catalogue_import_apply).
+CREATE TABLE catalogue_imports (
+  id TEXT PRIMARY KEY,
+  status TEXT NOT NULL CHECK (status IN ('staging', 'applied', 'abandoned')),
+  entries INTEGER NOT NULL,
+  changed INTEGER NOT NULL,
+  removed INTEGER NOT NULL,
+  started_at TEXT NOT NULL,
+  applied_at TEXT
+);
+
+CREATE TABLE catalogue_staging (
+  import_id TEXT NOT NULL,
+  id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  author TEXT,
+  version TEXT,
+  updated_at TEXT,
+  downloads_monthly INTEGER NOT NULL DEFAULT 0,
+  versions TEXT NOT NULL DEFAULT '[]',
+  flavors INTEGER NOT NULL DEFAULT 0,
+  folders TEXT NOT NULL DEFAULT '[]',
+  url TEXT,
+  search_text TEXT NOT NULL,
+  PRIMARY KEY (import_id, id)
+);
+
+CREATE TABLE catalogue_staging_removed (
+  import_id TEXT NOT NULL,
+  id INTEGER NOT NULL,
+  PRIMARY KEY (import_id, id)
+);
+
+-- A single UPDATE statement, with everything its trigger does, is atomic in SQLite. Applying an
+-- import through this trigger replaces the catalogue in one step, however many batches
+-- staged it.
+CREATE TRIGGER catalogue_import_apply AFTER UPDATE OF status ON catalogue_imports
+WHEN old.status = 'staging' AND new.status = 'applied'
+BEGIN
+  DELETE FROM catalogue
+  WHERE id IN (SELECT id FROM catalogue_staging_removed WHERE import_id = new.id);
+  INSERT INTO catalogue (id, name, author, version, updated_at, downloads_monthly, versions, flavors, folders, url, search_text)
+  SELECT id, name, author, version, updated_at, downloads_monthly, versions, flavors, folders, url, search_text
+  FROM catalogue_staging WHERE import_id = new.id
+  ON CONFLICT (id) DO UPDATE SET
+    name = excluded.name,
+    author = excluded.author,
+    version = excluded.version,
+    updated_at = excluded.updated_at,
+    downloads_monthly = excluded.downloads_monthly,
+    versions = excluded.versions,
+    flavors = excluded.flavors,
+    folders = excluded.folders,
+    url = excluded.url,
+    search_text = excluded.search_text;
+  DELETE FROM catalogue_staging WHERE import_id = new.id;
+  DELETE FROM catalogue_staging_removed WHERE import_id = new.id;
+END;
+
+-- From 0002_registry.sql
+-- The curated addon registry /v1/registry serves and search ranks first. aliases, flavors and
+-- folders are JSON arrays of strings; rank orders entries as the registry lists them.
+CREATE TABLE registry_addons (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  source TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  aliases TEXT NOT NULL DEFAULT '[]',
+  flavors TEXT NOT NULL,
+  folders TEXT NOT NULL,
+  description TEXT,
+  disabled TEXT,
+  rank INTEGER NOT NULL,
+  checked_at TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX registry_addons_rank ON registry_addons (rank);
+
+-- version (an integer that increases on every registry change) and updated_at.
+CREATE TABLE registry_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- Every change to the registry or the release metadata: who, what and to which entry.
+CREATE TABLE audit (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  entry TEXT,
+  detail TEXT
+);
+
+-- From 0003_registry_import.sql
 -- The registry as registry/addons.toml held it when the registry moved into D1, imported once.
 INSERT INTO registry_addons (name, source, aliases, flavors, folders, description, disabled, rank, updated_at) VALUES
 ('Questie', 'github:Questie/Questie', '[]', '["forever","classic","bcc","wrath","mists"]', '["Questie","QuestieDB","QuestieTrace"]', NULL, NULL, 1, '2026-11-30T00:00:00Z'),
@@ -119,3 +272,13 @@ INSERT INTO registry_addons (name, source, aliases, flavors, folders, descriptio
 ('social_diary', 'github:social-diary/social_diary', '[]', '["forever"]', '["social_diary"]', NULL, NULL, 117, '2026-11-30T00:00:00Z');
 INSERT INTO registry_meta (key, value) VALUES ('version', '1'), ('updated_at', '2026-11-30T00:00:00Z');
 INSERT INTO audit (at, actor, action, detail) VALUES ('2026-11-30T00:00:00Z', 'migration', 'import', '117 entries from registry/addons.toml');
+
+-- From 0004_registry_checks.sql
+-- The latest check of each registry entry, written by the RegistryCheck Workflow. outcome is ok,
+-- updated, enabled, disabled or error; detail is JSON: the mismatches found, or the error message.
+CREATE TABLE registry_checks (
+  entry_id INTEGER PRIMARY KEY REFERENCES registry_addons (id) ON DELETE CASCADE,
+  at TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  detail TEXT
+);

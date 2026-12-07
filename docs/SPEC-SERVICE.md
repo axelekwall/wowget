@@ -116,8 +116,14 @@ discovery (phase 4). The sections that describe them say so.
   which the Cloudflare Vite plugin 2.0 and the Vitest integration also read. `cf dev`,
   `cf build` and `cf deploy` run Vite through Vite+, with the Worker in workerd; the build
   goes to `.cloudflare/output/`. D1 schema changes are migrations in `service/migrations/`,
-  applied by `vp run migrate:local` or `migrate:remote`, which pass the database id from the
-  config to `cf d1 migrations apply`.
+  one folder each (`<14-digit timestamp>_<name>/migration.sql`), held to app-kit's migration
+  standard by `app-kit check-migrations` in `vp run verify`. `vp run migrate:local` and
+  `migrate:remote` pass the database id from the config, and the folder pattern, to
+  `cf d1 migrations apply`. The first migration, `20261207120000_baseline`, squashes the four
+  flat migrations production applied before; production's `d1_migrations` records it as
+  `20261207120000_baseline/migration.sql` beside their names, so it never runs there. Any other
+  database that applied the flat migrations, local state included, needs the same row, or a
+  reset, before `migrate:local` or `migrate:remote` runs again.
 - Hono for routing, Zod for request validation.
 - D1 is queried through Drizzle (1.0 rc), typed as app-kit's database contract
   (`@axelekwall/app-kit/sqlite/d1`): `src/db/schema.ts` describes the tables the migrations
@@ -130,8 +136,8 @@ discovery (phase 4). The sections that describe them say so.
   renamed `@cloudflare/vitest-pool-workers`), against local D1 with the migrations applied.
   The source code takes an injected `fetch`, so tests never reach the network.
 - `/v1/registry` and search read the registry from D1 (`registry_addons`,
-  `registry_meta`). Migration `0003_registry_import.sql` imported it once from the former
-  `registry/addons.toml`.
+  `registry_meta`). It was imported once from the former `registry/addons.toml`,
+  and the baseline migration seeds new databases with that import.
 - Catalogue search uses an FTS5 table with the trigram tokenizer over a normalised
   name-and-folders column, so `LIKE '%word%'` uses the index for words of three or more
   characters. Ranking runs in the Worker on the matching rows.
@@ -446,8 +452,8 @@ addressable. A shared cross-device profile is outside the first version.
 
 ## Registry and suggestions
 
-The registry lives in D1. Migration `0003_registry_import.sql` imported it once
-from the former `registry/addons.toml`, which is gone from the repository; it
+The registry lives in D1. It was imported once from the former
+`registry/addons.toml`, which is gone from the repository; it
 is edited only in the admin pages. Registry changes are recorded only in the
 private audit table; a public change history is left for phase 3b, with the
 public web catalogue. The `suggestions` table and everything about accepting

@@ -8,7 +8,7 @@ app-kit app; the repository's `AGENTS.md` holds the rules and the shared workflo
 
 ```
 vp run setup             install, and activate the repository's pre-push hook
-vp run verify            vp check (format, lint, types) and the tests: the fast gate
+vp run verify            vp check (format, lint, types), the tests and app-kit check-migrations
 vp run verify:full       verify and the build: what CI runs
 vp run check             format check, lint and type check over the service, tests and scripts
 vp run check:fix         apply formatting and lint fixes
