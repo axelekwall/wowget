@@ -12,13 +12,13 @@ also keeps one summary comment naming the commit it reviewed. Only that comment 
 of the head commit; a 👍 reaction can be left over from an earlier commit.
 Human reviewers' threads go through the same steps.
 
-`node scripts/pr-reviews.ts` does the GitHub side:
+`node scripts/codex-review.ts` and app-kit's `node scripts/pr-reviews.ts` do the GitHub side:
 
 ```
-node scripts/pr-reviews.ts wait <pr> [--timeout <minutes>]   wait for Codex on the head commit
-node scripts/pr-reviews.ts <pr> [--all] [--json]              status and unresolved threads
-node scripts/pr-reviews.ts reply <thread-id> <body…>          answer a thread
-node scripts/pr-reviews.ts resolve <thread-id>…               resolve threads
+node scripts/codex-review.ts wait <pr> [--timeout <minutes>] wait for Codex on the head commit
+node scripts/codex-review.ts <pr> [--all] [--json]            status and unresolved threads
+node scripts/pr-reviews.ts reply <thread-id> <body>           answer a thread
+node scripts/codex-review.ts resolve <thread-id>…             resolve threads
 ```
 
 `wait` exits 0 when the head commit is reviewed with nothing unresolved, 1 when threads remain
@@ -27,7 +27,7 @@ commit in time (20 minutes by default). A review usually takes a few minutes.
 
 ## 1. Wait for the review
 
-Run `node scripts/pr-reviews.ts wait <pr>`. On exit 0 there is nothing to do; go to step 6. On
+Run `node scripts/codex-review.ts wait <pr>`. On exit 0 there is nothing to do; go to step 6. On
 exit 2, read what it printed:
 
 - Codex commented instead of reviewing, for example asking for a Codex environment for the

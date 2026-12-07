@@ -9,6 +9,10 @@ updates:
     # frozen install.
     cooldown:
       default-days: 2
+    # app-kit sync pins the reusable workflow to the installed package's tag, so app-kit moves
+    # only by hand, with kit:sync.
+    ignore:
+      - dependency-name: "@axelekwall/app-kit"
     groups:
       # The cf CLI, the Vite and Vitest plugins and the Workers types move together, and the
       # plugins share one Miniflare.
@@ -24,6 +28,8 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    ignore:
+      - dependency-name: "axelekwall/app-kit*"
     schedule:
       interval: "weekly"
     groups:

@@ -1,8 +1,9 @@
-import type { Child } from "hono/jsx";
-import { FLAVORS } from "../flavor.ts";
-import type { CheckResult } from "../registry-check/record.ts";
-import type { EntryView } from "./operations.ts";
-import type { AdminEntry, AuditRow, EntryInput } from "./store.ts";
+import type { Child } from "hono/jsx"
+
+import { FLAVORS } from "../flavor.ts"
+import type { CheckResult } from "../registry-check/record.ts"
+import type { EntryView } from "./operations.ts"
+import type { AdminEntry, AuditRow, EntryInput } from "./store.ts"
 
 const STYLE = `
 body{font:15px/1.45 system-ui,sans-serif;margin:0;color:#1d1d1f;background:#fafafa}
@@ -22,7 +23,7 @@ button{font:inherit;padding:.3rem .8rem;cursor:pointer}
 .problems{background:#fdecea;border:1px solid #f5c2bd;padding:.5rem 1rem;margin-bottom:1rem}
 .actions{display:flex;gap:.75rem;flex-wrap:wrap;margin-top:1.5rem;align-items:end}
 pre{white-space:pre-wrap;word-break:break-word;margin:0;font-size:.8rem}
-`;
+`
 
 export function Layout(props: { title: string; children: Child; signedIn?: boolean }) {
   return (
@@ -53,23 +54,31 @@ export function Layout(props: { title: string; children: Child; signedIn?: boole
         </main>
       </body>
     </html>
-  );
+  )
 }
 
 export function RegistryList(props: { entries: EntryView[]; query: string; version: number }) {
-  const q = props.query.toLowerCase();
+  const q = props.query.toLowerCase()
   const shown = q
     ? props.entries.filter((e) =>
-        [e.name, e.source, ...e.aliases, e.description ?? ""].some((t) => t.toLowerCase().includes(q)),
+        [e.name, e.source, ...e.aliases, e.description ?? ""].some((t) =>
+          t.toLowerCase().includes(q),
+        ),
       )
-    : props.entries;
+    : props.entries
   return (
     <>
       <p class="muted">
-        Version {props.version}, {props.entries.length} entries. <a href="/admin/registry/new">Add an entry</a>
+        Version {props.version}, {props.entries.length} entries.{" "}
+        <a href="/admin/registry/new">Add an entry</a>
       </p>
       <form method="get" action="/admin/registry">
-        <input type="search" name="q" value={props.query} placeholder="Filter by name, alias, source or description" />
+        <input
+          type="search"
+          name="q"
+          value={props.query}
+          placeholder="Filter by name, alias, source or description"
+        />
       </form>
       <table>
         <thead>
@@ -89,7 +98,9 @@ export function RegistryList(props: { entries: EntryView[]; query: string; versi
               <td>
                 <a href={`/admin/registry/${e.id}`}>{e.name}</a>
                 {e.aliases.length ? <div class="muted">{e.aliases.join(", ")}</div> : null}
-                {e.disabled !== undefined ? <div class="disabled">disabled: {e.disabled}</div> : null}
+                {e.disabled !== undefined ? (
+                  <div class="disabled">disabled: {e.disabled}</div>
+                ) : null}
               </td>
               <td>{e.source}</td>
               <td>{e.flavors.join(", ")}</td>
@@ -102,11 +113,11 @@ export function RegistryList(props: { entries: EntryView[]; query: string; versi
         </tbody>
       </table>
     </>
-  );
+  )
 }
 
 function Problems(props: { problems: string[] }) {
-  if (!props.problems.length) return null;
+  if (!props.problems.length) return null
   return (
     <div class="problems" role="alert">
       <ul>
@@ -115,11 +126,16 @@ function Problems(props: { problems: string[] }) {
         ))}
       </ul>
     </div>
-  );
+  )
 }
 
-export function EntryForm(props: { action: string; input: Partial<EntryInput>; problems: string[]; submit: string }) {
-  const i = props.input;
+export function EntryForm(props: {
+  action: string
+  input: Partial<EntryInput>
+  problems: string[]
+  submit: string
+}) {
+  const i = props.input
   return (
     <>
       <Problems problems={props.problems} />
@@ -141,42 +157,67 @@ export function EntryForm(props: { action: string; input: Partial<EntryInput>; p
         <fieldset>
           {FLAVORS.map((f) => (
             <label>
-              <input type="checkbox" name="flavors" value={f} checked={i.flavors?.includes(f) ?? false} /> {f}
+              <input
+                type="checkbox"
+                name="flavors"
+                value={f}
+                checked={i.flavors?.includes(f) ?? false}
+              />{" "}
+              {f}
             </label>
           ))}
         </fieldset>
         <label for="folders">Folders, comma-separated</label>
-        <input type="text" id="folders" name="folders" value={(i.folders ?? []).join(", ")} required />
+        <input
+          type="text"
+          id="folders"
+          name="folders"
+          value={(i.folders ?? []).join(", ")}
+          required
+        />
         <label for="description">Description</label>
         <input type="text" id="description" name="description" value={i.description ?? ""} />
         <label for="rank">Rank (lower is listed first; empty puts a new entry last)</label>
-        <input type="number" id="rank" name="rank" value={i.rank === undefined ? "" : String(i.rank)} />
+        <input
+          type="number"
+          id="rank"
+          name="rank"
+          value={i.rank === undefined ? "" : String(i.rank)}
+        />
         <div class="actions">
           <button type="submit">{props.submit}</button>
         </div>
       </form>
     </>
-  );
+  )
 }
 
 function CheckSummary(props: { check: CheckResult | undefined }) {
-  if (!props.check) return <span class="muted">not checked</span>;
-  const c = props.check;
+  if (!props.check) return <span class="muted">not checked</span>
+  const c = props.check
   return (
-    <span class={c.outcome === "error" || c.outcome === "disabled" ? "disabled" : c.outcome === "ok" ? "muted" : ""}>
+    <span
+      class={
+        c.outcome === "error" || c.outcome === "disabled"
+          ? "disabled"
+          : c.outcome === "ok"
+            ? "muted"
+            : ""
+      }
+    >
       {c.outcome} <span class="muted">{c.at.slice(0, 16).replace("T", " ")}</span>
     </span>
-  );
+  )
 }
 
 export function EntryPage(props: {
-  entry: AdminEntry;
-  check: CheckResult | undefined;
-  input: Partial<EntryInput>;
-  problems: string[];
-  notice?: string;
+  entry: AdminEntry
+  check: CheckResult | undefined
+  input: Partial<EntryInput>
+  problems: string[]
+  notice?: string
 }) {
-  const e = props.entry;
+  const e = props.entry
   return (
     <>
       <p class="muted">
@@ -189,7 +230,12 @@ export function EntryPage(props: {
         Last check: <CheckSummary check={props.check} />
       </p>
       {props.check?.detail ? <pre>{props.check.detail}</pre> : null}
-      <EntryForm action={`/admin/registry/${e.id}`} input={props.input} problems={props.problems} submit="Save" />
+      <EntryForm
+        action={`/admin/registry/${e.id}`}
+        input={props.input}
+        problems={props.problems}
+        submit="Save"
+      />
       <div class="actions">
         {e.disabled === undefined ? (
           <form class="inline" method="post" action={`/admin/registry/${e.id}/disable`}>
@@ -210,7 +256,7 @@ export function EntryPage(props: {
         </form>
       </div>
     </>
-  );
+  )
 }
 
 export function AuditList(props: { rows: AuditRow[] }) {
@@ -239,7 +285,7 @@ export function AuditList(props: { rows: AuditRow[] }) {
         ))}
       </tbody>
     </table>
-  );
+  )
 }
 
 export function LoginPage(props: { problem: string | undefined }) {
@@ -254,5 +300,5 @@ export function LoginPage(props: { problem: string | undefined }) {
         </div>
       </form>
     </Layout>
-  );
+  )
 }

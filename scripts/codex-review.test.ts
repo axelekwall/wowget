@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { codexDone, isCodex, lastRequestAt, parseCodexState } from "./pr-reviews.ts";
+import { codexDone, isCodex, lastRequestAt, parseCodexState } from "./codex-review.ts";
 
 const HEAD = "ac26aa9305b6c59638c5e02ac2d488f0dfa8fb49";
 

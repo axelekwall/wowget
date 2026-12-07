@@ -1,5 +1,5 @@
-import type { Context } from "hono";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { Context } from "hono"
+import type { ContentfulStatusCode } from "hono/utils/http-status"
 
 export type ApiErrorCode =
   | "bad_request"
@@ -9,10 +9,10 @@ export type ApiErrorCode =
   | "too_large"
   | "rate_limited"
   | "upstream"
-  | "internal";
+  | "internal"
 
 export function errorBody(code: string, message: string) {
-  return { error: { code, message } };
+  return { error: { code, message } }
 }
 
 export function apiError(
@@ -22,5 +22,5 @@ export function apiError(
   message: string,
   headers?: Record<string, string>,
 ) {
-  return c.json(errorBody(code, message), status, headers);
+  return c.json(errorBody(code, message), status, headers)
 }
