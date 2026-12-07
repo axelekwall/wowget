@@ -103,10 +103,14 @@ discovery (phase 4). The sections that describe them say so.
 - Node 26 and pnpm in `service/`, a pnpm project of its own. The registry check in
   `src/registry-check/` reuses the service's sources and inspects zips and TOC files in
   memory, so the scheduled checks of phase 3a run it in a Workflow.
-- Vite+ (`vp`) is the service toolchain, configured in `service/vite.config.ts`: `vp check`
-  checks formatting (Oxfmt), lints (Oxlint, type-aware) and type checks, `vp test` runs
-  Vitest. CI runs the `vp run` tasks `check`, `test` and `deploy:check`, a build followed
-  by a `cf deploy` dry run.
+- Vite+ (`vp`) is the service toolchain, configured in `service/vite.config.ts` with app-kit's
+  shared `fmt` and `lint` blocks: `vp check` checks formatting (Oxfmt), lints (Oxlint,
+  type-aware) and type checks, `vp test` runs Vitest. The commands are `package.json` scripts,
+  listed in `service/AGENTS.md`; CI runs `vp run verify:full` (the checks, the tests and the
+  build) and `vp run deploy:check`, a `cf deploy` dry run of that build.
+- The service is an app-kit app (`@axelekwall/app-kit`, pinned to a release tarball):
+  `app-kit sync` writes the shared agent workflow and its managed files, and
+  `service/tests/` holds app-kit's tests of them, run on Node beside the workerd tests.
 - The `cf` CLI (Cloudflare's CLI, a 1.0 release candidate) replaces Wrangler. The Worker,
   its bindings and the Workflow schedule are declared in `service/cloudflare.config.ts`,
   which the Cloudflare Vite plugin 2.0 and the Vitest integration also read. `cf dev`,
@@ -127,7 +131,7 @@ discovery (phase 4). The sections that describe them say so.
 - The catalogue import is the `CatalogueImport` Workflow (`src/catalogue/`), scheduled daily
   at 05:30 UTC with a concurrency limit of one. `scripts/import-catalogue.ts` runs the same
   import through `cf d1 raw` to load a local database for development.
-- `service-ci.yml` runs `vp run check`, `vp run test` and `vp run deploy:check` on every
+- `service-ci.yml` runs `vp run verify:full` and `vp run deploy:check` on every
   change. On a push to `main` it then applies the D1 migrations (`vp run migrate:remote`) and
   deploys the build it checked (`vp run deploy:prebuilt`, `cf deploy --prebuilt --mode
   production`). Pushes queue in one concurrency group, so deployments run in order.

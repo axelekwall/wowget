@@ -44,12 +44,11 @@ jobs:
       - uses: voidzero-dev/setup-vp@v1.22.0
         with:
           working-directory: service
-          node-version: "26"
+          node-version-file: .node-version
           cache: true
           run-install: |
             args: ["--frozen-lockfile"]
-      - run: vp run check
-      - run: vp run test
+      - run: vp run verify:full
       - run: vp run deploy:check
       # A push to main deploys: D1 migrations first, since they only add to the schema the running
       # Worker uses, then the build checked above.

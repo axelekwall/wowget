@@ -6,8 +6,6 @@ app-kit app; the repository's `AGENTS.md` holds the rules and the shared workflo
 
 ## Commands
 
-Run in `service/`, with `vp`, Vite+'s global command, or `pnpm exec vp` without it.
-
 ```
 vp run setup             install, and activate the repository's pre-push hook
 vp run verify            vp check (format, lint, types) and the tests: the fast gate
@@ -26,6 +24,7 @@ vp run catalogue:import  load the WoWInterface catalogue into D1 (--local for th
 vp run kit:sync          app-kit sync: rewrite the shared blocks and managed files
 ```
 
+Run them in `service/`, with `vp`, Vite+'s global command, or `pnpm exec vp` without it.
 `tests/agents-commands.test.ts` holds this block and `package.json`'s scripts together. Node is
 pinned in `.node-version` and `engines`, pnpm in `packageManager`; `tests/toolchain.test.ts`
 holds them equal.
