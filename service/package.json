@@ -17,6 +17,7 @@
     "deploy:prebuilt": "cf deploy --prebuilt --mode production",
     "migrate:local": "node scripts/migrate.ts --local",
     "migrate:remote": "node scripts/migrate.ts --remote",
+    "migrate:check": "node scripts/check-foreign-keys.ts",
     "catalogue:import": "node scripts/import-catalogue.ts",
     "kit:sync": "app-kit sync"
   },

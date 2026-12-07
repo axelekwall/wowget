@@ -20,6 +20,7 @@ vp run deploy:check      a cf deploy dry run of the last build, checking the bin
 vp run deploy:prebuilt   cf deploy of that build (CI on main, with Cloudflare credentials)
 vp run migrate:local     apply migrations/ to the local D1 database
 vp run migrate:remote    apply migrations/ to Cloudflare's D1 database (CI on main)
+vp run migrate:check     app-kit check-foreign-keys on Cloudflare's D1 database (CI on main)
 vp run catalogue:import  load the WoWInterface catalogue into D1 (--local for the local one)
 vp run kit:sync          app-kit sync: rewrite the shared blocks and managed files
 ```

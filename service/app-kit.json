@@ -1,1 +1,9 @@
-{}
+{
+  "ci": {
+    "app": "wowget",
+    "variables": {
+      "WOWGET_D1_DATABASE_ID": "${{ vars.WOWGET_D1_DATABASE_ID }}",
+      "WOWGET_DOMAIN": "${{ vars.WOWGET_DOMAIN }}"
+    }
+  }
+}
