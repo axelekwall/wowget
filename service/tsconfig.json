@@ -10,5 +10,13 @@
     "jsx": "react-jsx",
     "jsxImportSource": "hono/jsx"
   },
-  "include": ["src", "test", "tests", "scripts", "vite.config.ts", "cloudflare.config.ts", "deploy-target.ts"]
+  "include": [
+    "src",
+    "test",
+    "tests",
+    "scripts",
+    "vite.config.ts",
+    "cloudflare.config.ts",
+    "deploy-target.ts"
+  ]
 }

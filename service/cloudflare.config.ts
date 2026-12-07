@@ -1,8 +1,9 @@
-import { bindings, defineConfig, exports } from "cf/config";
-import { deployTarget } from "./deploy-target.ts";
+import { bindings, defineConfig, exports } from "cf/config"
+
+import { deployTarget } from "./deploy-target.ts"
 
 // Upstream's account, database and domain unless the environment names a fork's.
-const target = deployTarget(process.env);
+const target = deployTarget(process.env)
 
 export default defineConfig({
   // The account wowget deploys to, so that a login with access to several accounts needs no
@@ -85,4 +86,4 @@ export default defineConfig({
       }),
     },
   },
-});
+})

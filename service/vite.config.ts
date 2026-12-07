@@ -1,7 +1,8 @@
+import { join } from "node:path"
+
 import { fmt, lint } from "@axelekwall/app-kit/vite-plus"
 import { cloudflare } from "@cloudflare/vite-plugin"
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin"
-import { join } from "node:path"
 import { defineConfig } from "vite-plus"
 
 export default defineConfig({
