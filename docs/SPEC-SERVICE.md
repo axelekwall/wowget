@@ -131,10 +131,13 @@ discovery (phase 4). The sections that describe them say so.
 - The catalogue import is the `CatalogueImport` Workflow (`src/catalogue/`), scheduled daily
   at 05:30 UTC with a concurrency limit of one. `scripts/import-catalogue.ts` runs the same
   import through `cf d1 raw` to load a local database for development.
-- `service-ci.yml` runs `vp run verify:full` and `vp run deploy:check` on every
-  change. On a push to `main` it then applies the D1 migrations (`vp run migrate:remote`) and
-  deploys the build it checked (`vp run deploy:prebuilt`, `cf deploy --prebuilt --mode
-  production`). Pushes queue in one concurrency group, so deployments run in order.
+- `.github/workflows/wowget.yml`, written by `app-kit sync` from `service/app-kit.json`, calls
+  app-kit's reusable `worker.yml` at the installed package's tag. It runs `vp run verify:full`
+  and `vp run deploy:check` on every change. On a push to `main` it then applies the D1
+  migrations (`vp run migrate:remote`), fails on any broken reference they left
+  (`vp run migrate:check`, app-kit's `check-foreign-keys`), and deploys the build it checked
+  (`vp run deploy:prebuilt`, `cf deploy --prebuilt --mode production`). Runs on `main` are
+  never cancelled, so every merge gets its deploy.
 - `cloudflare.config.ts` serves the Worker on its custom domains only (`wowget.aews.dev`
   upstream, plus the legacy `wowget.oaew.dev` and `wowget.axelekwall.se`): `workersDev` and `previewUrls` are off. It reads the account id, the D1 database id
   and the domain from `CLOUDFLARE_ACCOUNT_ID`, `WOWGET_D1_DATABASE_ID` and `WOWGET_DOMAIN`, and
@@ -599,7 +602,7 @@ same operations, so both validate and audit a change the same way.
 - One repository. `client/` for the PowerShell client, `service/` for the
   Worker and its server-rendered admin pages (later also the public catalogue
   and the account dashboard).
-- `service-ci.yml` deploys `service/` on pushes to `main` that change it,
+- `wowget.yml` deploys `service/` on pushes to `main` that change it,
   with a Cloudflare API token from a GitHub secret. Commit types stay as
   AGENTS.md describes. `release-on-merge.yml` checks neither paths nor
   scopes: any `feat`, `fix` or `perf` on `main` releases the client,
@@ -649,8 +652,8 @@ same operations, so both validate and audit a change the same way.
 - A fork deploys to its own Cloudflare account without editing code. It
   follows the steps above with its own D1 database, token and secrets, but
   instead of editing `deploy-target.ts` sets the GitHub repository variables `WOWGET_D1_DATABASE_ID` (its
-  database) and `WOWGET_DOMAIN` (a domain on a zone it owns). `service-ci.yml`
-  passes them and the `CLOUDFLARE_ACCOUNT_ID` secret to the build as well as
+  database) and `WOWGET_DOMAIN` (a domain on a zone it owns). `wowget.yml`
+  passes them (through `ci.variables` in `service/app-kit.json`) and the `CLOUDFLARE_ACCOUNT_ID` secret to the build as well as
   the deployment, since `cf build` saves the account id and `cf deploy
   --prebuilt` refuses a different one. Local commands against the fork's
   account need the same three environment variables. The release workflow

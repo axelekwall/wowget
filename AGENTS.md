@@ -48,9 +48,10 @@ PowerShell in `client/runtime.json`, and Node and pnpm in `service/.node-version
 `service/package.json`; use the same versions.
 
 CI: `client-ci.yml` runs Pester, PSScriptAnalyzer and the installer smoke test on Linux,
-Windows and macOS when `client/` changes. `service-ci.yml` runs the service's check, tests and
-deploy dry run when `service/` changes, and on `main` applies the D1 migrations
-and deploys to wowget.aews.dev. `scripts-ci.yml` tests `scripts/`.
+Windows and macOS when `client/` changes. `wowget.yml`, written by `app-kit sync`, calls
+app-kit's reusable `worker.yml` for `service/`: `verify:full` and the deploy dry run when
+`service/` or app-kit's managed files change, and on `main` the D1 migrations, the foreign-key
+check (`migrate:check`) and the deploy to wowget.aews.dev. `scripts-ci.yml` tests `scripts/`.
 `pr-title.yml` lints every PR title. The addon registry lives in the service's D1 database;
 suggestion issues are added there by hand until the suggestion queue exists.
 `release.yml` builds the release with `client/build-release.ps1`, installs it with the built
