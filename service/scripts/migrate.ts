@@ -1,5 +1,6 @@
 /**
- * Applies migrations/ to the DB binding's D1 database.
+ * Applies migrations/ to the DB binding's D1 database: each migration is a folder holding
+ * migration.sql, recorded in d1_migrations by its path below migrations/.
  *
  *   node scripts/migrate.ts (--local | --remote)
  */
@@ -18,5 +19,17 @@ if (values.local === values.remote) {
   process.exit(2)
 }
 process.stdout.write(
-  cf(["d1", "migrations", "apply", databaseId, ...(values.local ? ["--local"] : [])]),
+  cf([
+    "d1",
+    "migrations",
+    "apply",
+    databaseId,
+    // Without --pattern, cf reads only migrations/*.sql, finds none, and exits 0 having applied
+    // nothing.
+    "--dir",
+    "migrations",
+    "--pattern",
+    "migrations/*/migration.sql",
+    ...(values.local ? ["--local"] : []),
+  ]),
 )
