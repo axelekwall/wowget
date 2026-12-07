@@ -1,6 +1,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 
 import { listEntries } from "../admin/store.ts"
+import { database } from "../db/index.ts"
 import type { Env } from "../env.ts"
 import { CachedHttp, type FetchFn } from "../http.ts"
 import { checkEntry, type EntryReport } from "./check.ts"
@@ -24,7 +25,7 @@ export class RegistryCheck extends WorkflowEntrypoint<Env, RegistryCheckParams> 
     step: WorkflowStep,
   ): Promise<Record<string, CheckOutcome>> {
     const ids = await step.do("list entries", async () => {
-      const all = (await listEntries(this.env.DB)).map((e) => e.id)
+      const all = (await listEntries(database(this.env.DB))).map((e) => e.id)
       const wanted = event.payload?.entryIds
       return wanted ? all.filter((id) => wanted.includes(id)) : all
     })
@@ -39,7 +40,7 @@ export class RegistryCheck extends WorkflowEntrypoint<Env, RegistryCheckParams> 
             timeout: "5 minutes",
           },
           async () => {
-            const entry = (await listEntries(this.env.DB)).find((e) => e.id === id)
+            const entry = (await listEntries(database(this.env.DB))).find((e) => e.id === id)
             if (!entry) return null
             const http = new CachedHttp({
               fetch: upstreamFetch,
@@ -59,7 +60,7 @@ export class RegistryCheck extends WorkflowEntrypoint<Env, RegistryCheckParams> 
       const outcome = await step.do(
         `record ${id}`,
         { retries: { limit: 3, delay: "10 seconds" } },
-        () => recordCheck(this.env.DB, id, found, new Date()),
+        () => recordCheck(database(this.env.DB), id, found, new Date()),
       )
       if (outcome) outcomes[id] = outcome
     }

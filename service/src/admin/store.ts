@@ -1,4 +1,9 @@
+import { asc, desc, eq, sql } from "drizzle-orm"
+
+import { batch, type Database, schema, type Statement } from "../db/index.ts"
 import { parseRegistry, type RegistryEntry } from "../registry.ts"
+
+const { audit: auditTable, registryAddons, registryMeta } = schema
 
 /** A registry row with the columns the admin pages edit. */
 export interface AdminEntry extends RegistryEntry {
@@ -17,19 +22,7 @@ export interface AuditRow {
   detail: string | null
 }
 
-interface Row {
-  id: number
-  name: string
-  source: string
-  aliases: string
-  flavors: string
-  folders: string
-  description: string | null
-  disabled: string | null
-  rank: number
-  checked_at: string | null
-  updated_at: string
-}
+type Row = typeof registryAddons.$inferSelect
 
 function fromRow(r: Row): AdminEntry {
   const entry: AdminEntry = {
@@ -40,25 +33,24 @@ function fromRow(r: Row): AdminEntry {
     flavors: JSON.parse(r.flavors) as AdminEntry["flavors"],
     folders: JSON.parse(r.folders) as string[],
     rank: r.rank,
-    checkedAt: r.checked_at,
-    updatedAt: r.updated_at,
+    checkedAt: r.checkedAt,
+    updatedAt: r.updatedAt,
   }
   if (r.description) entry.description = r.description
   if (r.disabled !== null) entry.disabled = r.disabled
   return entry
 }
 
-export async function listEntries(db: D1Database): Promise<AdminEntry[]> {
-  const { results } = await db.prepare("SELECT * FROM registry_addons ORDER BY rank, id").all<Row>()
-  return results.map(fromRow)
+export async function listEntries(db: Database): Promise<AdminEntry[]> {
+  const rows = await db
+    .select()
+    .from(registryAddons)
+    .orderBy(asc(registryAddons.rank), asc(registryAddons.id))
+  return rows.map(fromRow)
 }
 
-export async function listAudit(db: D1Database, limit = 200): Promise<AuditRow[]> {
-  const { results } = await db
-    .prepare("SELECT * FROM audit ORDER BY id DESC LIMIT ?")
-    .bind(limit)
-    .all<AuditRow>()
-  return results
+export async function listAudit(db: Database, limit = 200): Promise<AuditRow[]> {
+  return db.select().from(auditTable).orderBy(desc(auditTable.id)).limit(limit)
 }
 
 /** The registry fields an admin form sets; the rest of an entry stays as stored. */
@@ -108,7 +100,7 @@ function entryFromInput(input: EntryInput, disabled: string | undefined): Regist
  * row in one batch.
  */
 export async function applyChange(
-  db: D1Database,
+  db: Database,
   change: Change,
   actor: string,
   now: Date,
@@ -153,7 +145,7 @@ export async function applyChange(
 
   // D1 has no interactive transactions: the batch fails, and writes nothing, when another change
   // landed after this one was validated. json() of a non-JSON string raises the error.
-  const statements: D1PreparedStatement[] = [versionGuard(db, version)]
+  const statements: Statement[] = [versionGuard(db, version)]
   let entryName = target?.name ?? next!.name
   let detail: unknown
   let id = target?.id ?? 0
@@ -162,20 +154,18 @@ export async function applyChange(
       const rank = change.input.rank ?? Math.max(0, ...entries.map((e) => e.rank)) + 1
       statements.push(
         db
-          .prepare(
-            `INSERT INTO registry_addons (name, source, aliases, flavors, folders, description, rank, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-          )
-          .bind(
-            next!.name,
-            next!.source,
-            JSON.stringify(next!.aliases),
-            JSON.stringify(next!.flavors),
-            JSON.stringify(next!.folders),
-            next!.description ?? null,
+          .insert(registryAddons)
+          .values({
+            name: next!.name,
+            source: next!.source,
+            aliases: JSON.stringify(next!.aliases),
+            flavors: JSON.stringify(next!.flavors),
+            folders: JSON.stringify(next!.folders),
+            description: next!.description ?? null,
             rank,
-            at,
-          ),
+            updatedAt: at,
+          })
+          .returning({ id: registryAddons.id }),
       )
       detail = { ...toRaw(next!), rank }
       break
@@ -190,21 +180,18 @@ export async function applyChange(
       }
       statements.push(
         db
-          .prepare(
-            `UPDATE registry_addons SET name = ?, source = ?, aliases = ?, flavors = ?, folders = ?, description = ?,
-             rank = ?, updated_at = ? WHERE id = ?`,
-          )
-          .bind(
-            next!.name,
-            next!.source,
-            JSON.stringify(next!.aliases),
-            JSON.stringify(next!.flavors),
-            JSON.stringify(next!.folders),
-            next!.description ?? null,
+          .update(registryAddons)
+          .set({
+            name: next!.name,
+            source: next!.source,
+            aliases: JSON.stringify(next!.aliases),
+            flavors: JSON.stringify(next!.flavors),
+            folders: JSON.stringify(next!.folders),
+            description: next!.description ?? null,
             rank,
-            at,
-            id,
-          ),
+            updatedAt: at,
+          })
+          .where(eq(registryAddons.id, id)),
       )
       entryName = next!.name
       detail = {
@@ -217,21 +204,22 @@ export async function applyChange(
     case "enable":
       statements.push(
         db
-          .prepare("UPDATE registry_addons SET disabled = ?, updated_at = ? WHERE id = ?")
-          .bind(next!.disabled ?? null, at, id),
+          .update(registryAddons)
+          .set({ disabled: next!.disabled ?? null, updatedAt: at })
+          .where(eq(registryAddons.id, id)),
       )
       detail = change.action === "disable" ? { reason: next!.disabled } : undefined
       break
     case "delete":
-      statements.push(db.prepare("DELETE FROM registry_addons WHERE id = ?").bind(id))
+      statements.push(db.delete(registryAddons).where(eq(registryAddons.id, id)))
       detail = { ...toRaw(target!), rank: target!.rank }
       break
   }
   statements.push(...bumpVersion(db, at))
   statements.push(audit(db, at, actor, change.action, entryName, detail))
-  let results: D1Result<{ id: number }>[]
+  let results: unknown[]
   try {
-    results = await db.batch<{ id: number }>(statements)
+    results = await batch(db, statements)
   } catch (err) {
     if ((await readVersion(db)) !== version) {
       return {
@@ -242,50 +230,55 @@ export async function applyChange(
     }
     throw err
   }
-  if (change.action === "add") id = results[1]!.results[0]!.id
+  if (change.action === "add") id = (results[1] as { id: number }[])[0]!.id
   return { ok: true, id }
 }
 
 /** A statement that fails its batch, which then writes nothing, unless the version is still `version`. */
-export function versionGuard(db: D1Database, version: string | null): D1PreparedStatement {
-  return db
-    .prepare(
-      "SELECT CASE WHEN (SELECT value FROM registry_meta WHERE key = 'version') IS ? THEN 1 ELSE json('registry changed') END",
-    )
-    .bind(version)
+export function versionGuard(db: Database, version: string | null): Statement {
+  return db.run(
+    sql`SELECT CASE WHEN (SELECT value FROM registry_meta WHERE key = 'version') IS ${version} THEN 1 ELSE json('registry changed') END`,
+  )
 }
 
-export async function readVersion(db: D1Database): Promise<string | null> {
-  const row = await db
-    .prepare("SELECT value FROM registry_meta WHERE key = 'version'")
-    .first<{ value: string }>()
+export async function readVersion(db: Database): Promise<string | null> {
+  const [row] = await db
+    .select({ value: registryMeta.value })
+    .from(registryMeta)
+    .where(eq(registryMeta.key, "version"))
   return row?.value ?? null
 }
 
 /** Raises the registry version, so clients holding the old ETag fetch the change. */
-export function bumpVersion(db: D1Database, at: string): D1PreparedStatement[] {
+export function bumpVersion(db: Database, at: string): Statement[] {
   return [
-    db.prepare(
-      `INSERT INTO registry_meta (key, value) VALUES ('version', '1')
-       ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`,
-    ),
     db
-      .prepare(
-        "INSERT INTO registry_meta (key, value) VALUES ('updated_at', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-      )
-      .bind(at),
+      .insert(registryMeta)
+      .values({ key: "version", value: "1" })
+      .onConflictDoUpdate({
+        target: registryMeta.key,
+        set: { value: sql`CAST(CAST(${registryMeta.value} AS INTEGER) + 1 AS TEXT)` },
+      }),
+    db
+      .insert(registryMeta)
+      .values({ key: "updated_at", value: at })
+      .onConflictDoUpdate({ target: registryMeta.key, set: { value: sql`excluded.value` } }),
   ]
 }
 
 export function audit(
-  db: D1Database,
+  db: Database,
   at: string,
   actor: string,
   action: string,
   entry: string | null,
   detail: unknown,
-): D1PreparedStatement {
-  return db
-    .prepare("INSERT INTO audit (at, actor, action, entry, detail) VALUES (?, ?, ?, ?, ?)")
-    .bind(at, actor, action, entry, detail === undefined ? null : JSON.stringify(detail))
+): Statement {
+  return db.insert(auditTable).values({
+    at,
+    actor,
+    action,
+    entry,
+    detail: detail === undefined ? null : JSON.stringify(detail),
+  })
 }

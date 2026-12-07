@@ -1,6 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers"
 import * as z from "zod"
 
+import { database } from "../db/index.ts"
 import type { Env } from "../env.ts"
 import {
   describeIssue,
@@ -43,13 +44,13 @@ function args<T extends z.ZodRawShape>(shape: T, values: { [K in keyof T]: unkno
 export class AdminRpc extends WorkerEntrypoint<Env> {
   /** Every registry entry in rank order with its latest check, and the registry version. */
   async listEntries() {
-    return registryView(this.env.DB)
+    return registryView(database(this.env.DB))
   }
 
   /** One entry with its latest check, or null. */
   async getEntry(id: number) {
     const parsed = Id.safeParse(id)
-    return (parsed.success && (await entryView(this.env.DB, parsed.data))) || null
+    return (parsed.success && (await entryView(database(this.env.DB), parsed.data))) || null
   }
 
   async createEntry(actor: string, input: unknown) {
@@ -97,7 +98,7 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
 
   /** The latest audit rows, newest first. */
   async auditLog(limit = 200) {
-    return listAudit(this.env.DB, AuditLimit.parse(limit))
+    return listAudit(database(this.env.DB), AuditLimit.parse(limit))
   }
 
   /** Stores the `/v1/version` document. */
@@ -118,10 +119,10 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
         problems: [`The document is larger than ${MAX_DOCUMENT_BYTES} bytes.`],
       }
     }
-    return publishVersion(this.env.DB, document, parsed.data.actor, new Date())
+    return publishVersion(database(this.env.DB), document, parsed.data.actor, new Date())
   }
 
   #change(change: Change, actor: string) {
-    return applyChange(this.env.DB, change, actor, new Date())
+    return applyChange(database(this.env.DB), change, actor, new Date())
   }
 }

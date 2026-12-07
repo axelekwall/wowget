@@ -1,6 +1,7 @@
 import * as z from "zod"
 
 import { loadBundles, saveBundles } from "./cache.ts"
+import type { Database } from "./db/index.ts"
 import { WowgetError } from "./errors.ts"
 import { isFlavor, type Flavor } from "./flavor.ts"
 import { CachedHttp, type FetchFn } from "./http.ts"
@@ -55,7 +56,7 @@ interface Job {
 }
 
 export interface ResolveDeps {
-  db: D1Database
+  db: Database
   fetch: FetchFn
   githubToken?: string
   /** Registry entries by lower-cased source, for `folders`. */

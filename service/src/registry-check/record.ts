@@ -1,4 +1,7 @@
+import { eq, sql } from "drizzle-orm"
+
 import { audit, bumpVersion, listEntries, readVersion, versionGuard } from "../admin/store.ts"
+import { type Database, schema, type Statement } from "../db/index.ts"
 import { disabledReason, type EntryReport } from "./check.ts"
 
 export type CheckOutcome = "ok" | "updated" | "enabled" | "failing" | "disabled" | "stale" | "error"
@@ -12,13 +15,15 @@ export interface CheckResult {
 
 const ACTOR = "registry-check"
 
+const { registryAddons, registryChecks } = schema
+
 /**
  * Records one entry's check and applies what it found: the flavors and folders that install, or
  * disabled when it installs on no flavor. A failed check changes nothing in the entry. Returns
  * undefined when the entry was deleted meanwhile.
  */
 export async function recordCheck(
-  db: D1Database,
+  db: Database,
   entryId: number,
   found: { report: EntryReport; seen: string } | { error: string },
   now: Date,
@@ -29,11 +34,21 @@ export async function recordCheck(
   const at = now.toISOString()
   const result = (outcome: CheckOutcome, detail: unknown) =>
     db
-      .prepare(
-        `INSERT INTO registry_checks (entry_id, at, outcome, detail) VALUES (?, ?, ?, ?)
-         ON CONFLICT (entry_id) DO UPDATE SET at = excluded.at, outcome = excluded.outcome, detail = excluded.detail`,
-      )
-      .bind(entryId, at, outcome, detail === undefined ? null : JSON.stringify(detail))
+      .insert(registryChecks)
+      .values({
+        entryId,
+        at,
+        outcome,
+        detail: detail === undefined ? null : JSON.stringify(detail),
+      })
+      .onConflictDoUpdate({
+        target: registryChecks.entryId,
+        set: {
+          at: sql`excluded.at`,
+          outcome: sql`excluded.outcome`,
+          detail: sql`excluded.detail`,
+        },
+      })
 
   if ("error" in found) {
     await db.batch([result("error", found.error)])
@@ -48,12 +63,13 @@ export async function recordCheck(
     return "stale"
   }
   const checked = db
-    .prepare("UPDATE registry_addons SET checked_at = ? WHERE id = ?")
-    .bind(at, entryId)
-  const previous = await db
-    .prepare("SELECT at, outcome FROM registry_checks WHERE entry_id = ?")
-    .bind(entryId)
-    .first<{ at: string; outcome: string }>()
+    .update(registryAddons)
+    .set({ checkedAt: at })
+    .where(eq(registryAddons.id, entryId))
+  const [previous] = await db
+    .select({ at: registryChecks.at, outcome: registryChecks.outcome })
+    .from(registryChecks)
+    .where(eq(registryChecks.entryId, entryId))
   // The check owns a disable only when its last result disabled the entry and nothing touched the
   // entry since: disabling set updated_at to that result's time.
   const checkDisabled = previous?.outcome === "disabled" && entry.updatedAt === previous.at
@@ -66,8 +82,9 @@ export async function recordCheck(
     await db.batch([
       guard,
       db
-        .prepare("UPDATE registry_addons SET checked_at = ?, updated_at = ? WHERE id = ?")
-        .bind(at, at, entryId),
+        .update(registryAddons)
+        .set({ checkedAt: at, updatedAt: at })
+        .where(eq(registryAddons.id, entryId)),
       result("disabled", report.results.find((r) => r.reason)?.reason ?? null),
     ])
     return "disabled"
@@ -78,7 +95,7 @@ export async function recordCheck(
   }
 
   let outcome: CheckOutcome
-  let update: D1PreparedStatement
+  let update: Statement
   if (report.supported.length === 0) {
     // One failing check can be an upstream hiccup; disable only on the second in a row.
     if (previous?.outcome !== "failing") {
@@ -88,15 +105,20 @@ export async function recordCheck(
     outcome = "disabled"
     const reason = disabledReason(report, at.slice(0, 10))
     update = db
-      .prepare("UPDATE registry_addons SET disabled = ?, updated_at = ? WHERE id = ?")
-      .bind(reason, at, entryId)
+      .update(registryAddons)
+      .set({ disabled: reason, updatedAt: at })
+      .where(eq(registryAddons.id, entryId))
   } else {
     outcome = entry.disabled !== undefined ? "enabled" : "updated"
     update = db
-      .prepare(
-        "UPDATE registry_addons SET flavors = ?, folders = ?, disabled = NULL, updated_at = ? WHERE id = ?",
-      )
-      .bind(JSON.stringify(report.supported), JSON.stringify(report.folders), at, entryId)
+      .update(registryAddons)
+      .set({
+        flavors: JSON.stringify(report.supported),
+        folders: JSON.stringify(report.folders),
+        disabled: null,
+        updatedAt: at,
+      })
+      .where(eq(registryAddons.id, entryId))
   }
   const detail = {
     mismatches: report.mismatches,
@@ -120,9 +142,7 @@ export async function recordCheck(
   return outcome
 }
 
-export async function latestChecks(db: D1Database): Promise<Map<number, CheckResult>> {
-  const { results } = await db
-    .prepare("SELECT entry_id AS entryId, at, outcome, detail FROM registry_checks")
-    .all<CheckResult>()
-  return new Map(results.map((r) => [r.entryId, r]))
+export async function latestChecks(db: Database): Promise<Map<number, CheckResult>> {
+  const rows = await db.select().from(registryChecks)
+  return new Map(rows.map((r) => [r.entryId, { ...r, outcome: r.outcome as CheckOutcome }]))
 }

@@ -119,6 +119,13 @@ discovery (phase 4). The sections that describe them say so.
   applied by `vp run migrate:local` or `migrate:remote`, which pass the database id from the
   config to `cf d1 migrations apply`.
 - Hono for routing, Zod for request validation.
+- D1 is queried through Drizzle (1.0 rc), typed as app-kit's database contract
+  (`@axelekwall/app-kit/sqlite/d1`): `src/db/schema.ts` describes the tables the migrations
+  create, and atomic writes are batches guarded by conditional statements, since D1 has no
+  interactive transactions. The FTS5 search and the catalogue import's SQL, which
+  `scripts/import-catalogue.ts` also runs through `cf d1 raw`, stay raw SQL run through
+  Drizzle. A workerd test runs app-kit's contract suite (`describeDatabaseContract`) on the
+  binding.
 - Tests are Vitest inside the Workers runtime through `@cloudflare/vitest-plugin` (the
   renamed `@cloudflare/vitest-pool-workers`), against local D1 with the migrations applied.
   The source code takes an injected `fetch`, so tests never reach the network.

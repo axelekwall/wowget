@@ -1,4 +1,9 @@
+import { inArray, lt, sql } from "drizzle-orm"
+
+import { batch, type Database, schema, type Statement } from "./db/index.ts"
 import type { CacheBundle } from "./http.ts"
+
+const { upstreamCache } = schema
 
 /** Bundle entries unused for longer are dropped when the bundle is written. */
 const ENTRY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
@@ -7,18 +12,14 @@ const ROW_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 /** D1 rows hold at most 2 MB; a bundle that grows past this is not cached. */
 const MAX_BUNDLE_BYTES = 1_000_000
 
-export async function loadBundles(
-  db: D1Database,
-  keys: string[],
-): Promise<Map<string, CacheBundle>> {
+export async function loadBundles(db: Database, keys: string[]): Promise<Map<string, CacheBundle>> {
   const bundles = new Map<string, CacheBundle>()
   if (keys.length === 0) return bundles
-  const placeholders = keys.map(() => "?").join(", ")
-  const { results } = await db
-    .prepare(`SELECT key, body FROM upstream_cache WHERE key IN (${placeholders})`)
-    .bind(...keys)
-    .all<{ key: string; body: string }>()
-  for (const row of results) {
+  const rows = await db
+    .select({ key: upstreamCache.key, body: upstreamCache.body })
+    .from(upstreamCache)
+    .where(inArray(upstreamCache.key, keys))
+  for (const row of rows) {
     try {
       const parsed: unknown = JSON.parse(row.body)
       if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed))
@@ -31,12 +32,12 @@ export async function loadBundles(
 }
 
 export async function saveBundles(
-  db: D1Database,
+  db: Database,
   bundles: [string, CacheBundle][],
   now: number,
 ): Promise<void> {
   if (bundles.length === 0) return
-  const statements: D1PreparedStatement[] = []
+  const statements: Statement[] = []
   for (const [key, bundle] of bundles) {
     const kept = Object.fromEntries(
       Object.entries(bundle).filter(([, e]) => now - e.fetchedAt < ENTRY_RETENTION_MS),
@@ -45,18 +46,22 @@ export async function saveBundles(
     if (new TextEncoder().encode(body).length > MAX_BUNDLE_BYTES) continue
     statements.push(
       db
-        .prepare(
-          "INSERT INTO upstream_cache (key, body, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
-        )
-        .bind(key, body, now),
+        .insert(upstreamCache)
+        .values({ key, body, updatedAt: now })
+        .onConflictDoUpdate({
+          target: upstreamCache.key,
+          set: { body: sql`excluded.body`, updatedAt: sql`excluded.updated_at` },
+        }),
     )
   }
-  statements.push(
-    db
-      .prepare(
-        "DELETE FROM upstream_cache WHERE key IN (SELECT key FROM upstream_cache WHERE updated_at < ? ORDER BY updated_at LIMIT 20)",
-      )
-      .bind(now - ROW_RETENTION_MS),
-  )
-  await db.batch(statements)
+  const stale = db
+    .select({ key: upstreamCache.key })
+    .from(upstreamCache)
+    .where(lt(upstreamCache.updatedAt, now - ROW_RETENTION_MS))
+    .orderBy(upstreamCache.updatedAt)
+    .limit(20)
+  await batch(db, [
+    ...statements,
+    db.delete(upstreamCache).where(inArray(upstreamCache.key, stale)),
+  ])
 }

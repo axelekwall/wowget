@@ -1,6 +1,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { NonRetryableError } from "cloudflare:workflows"
 
+import { database } from "../db/index.ts"
 import type { Env } from "../env.ts"
 import type { FetchFn } from "../http.ts"
 import {
@@ -30,7 +31,7 @@ export class CatalogueImport extends WorkflowEntrypoint<Env> {
       async () => {
         try {
           return await stageImport(
-            this.env.DB,
+            database(this.env.DB),
             upstreamFetch,
             importId,
             event.timestamp.toISOString(),
@@ -44,7 +45,7 @@ export class CatalogueImport extends WorkflowEntrypoint<Env> {
     if (!staged) return null
     await step.do("apply", { retries: { limit: 3, delay: "30 seconds" } }, async () => {
       try {
-        await applyImport(this.env.DB, importId, new Date().toISOString())
+        await applyImport(database(this.env.DB), importId, new Date().toISOString())
       } catch (err) {
         if (err instanceof ImportNotStagedError) throw new NonRetryableError(err.message)
         throw err

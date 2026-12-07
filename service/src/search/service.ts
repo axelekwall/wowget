@@ -1,4 +1,7 @@
+import { and, desc, type SQL, sql } from "drizzle-orm"
+
 import { loadBundles, saveBundles } from "../cache.ts"
+import { type Database, schema } from "../db/index.ts"
 import { FLAVORS, flavorMask, type Flavor } from "../flavor.ts"
 import { CachedHttp, type FetchFn } from "../http.ts"
 import { normaliseName, type RegistryEntry } from "../registry.ts"
@@ -31,7 +34,7 @@ export interface SearchResponseRow {
 }
 
 export interface SearchDeps {
-  db: D1Database
+  db: Database
   fetch: FetchFn
   githubToken?: string
   registry: RegistryEntry[]
@@ -74,49 +77,41 @@ function toEntry(row: CatalogueRow): CatalogEntry {
   return entry
 }
 
-/**
- * Catalogue entries whose name or folders contain every query word, the widest set any match
- * tier accepts. The trigram index answers LIKE for words of three or more characters.
- *
- * A short or common query matches thousands of rows, so exact, prefix and substring matches are
- * fetched separately, each capped to the most downloaded. Ranking sorts by tier, then
- * popularity, so a cap only drops rows that would rank below MAX_CANDIDATES more popular ones
- * of the same kind.
- */
 /** D1 rejects LIKE patterns longer than this many bytes. */
 const MAX_LIKE_PATTERN_BYTES = 50
 const likeFits = (pattern: string) =>
   new TextEncoder().encode(pattern).length <= MAX_LIKE_PATTERN_BYTES
 
-type Condition = [sql: string, params: string[]]
+// search_text below is catalogue_fts's column: each condition runs inside a query of that table.
+type Condition = SQL
 
 // LIKE can use the trigram index; the substr and instr forms cover longer text, which is rare
 // and selective, at the cost of scanning the index table.
 const startsWith = (text: string): Condition =>
   likeFits(`${text}%`)
-    ? ["search_text LIKE ?", [`${text}%`]]
-    : ["substr(search_text, 1, length(?)) = ?", [text, text]]
+    ? sql`search_text LIKE ${`${text}%`}`
+    : sql`substr(search_text, 1, length(${text})) = ${text}`
 const endsWith = (text: string): Condition =>
   likeFits(`%${text}`)
-    ? ["search_text LIKE ?", [`%${text}`]]
-    : ["substr(search_text, -length(?)) = ?", [text, text]]
+    ? sql`search_text LIKE ${`%${text}`}`
+    : sql`substr(search_text, -length(${text})) = ${text}`
 const contains = (text: string): Condition =>
   likeFits(`%${text}%`)
-    ? ["search_text LIKE ?", [`%${text}%`]]
-    : ["instr(search_text, ?) > 0", [text]]
+    ? sql`search_text LIKE ${`%${text}%`}`
+    : sql`instr(search_text, ${text}) > 0`
 
 function any(...conditions: Condition[]): Condition {
-  return [
-    conditions.map(([sql]) => `(${sql})`).join(" OR "),
-    conditions.flatMap(([, params]) => params),
-  ]
+  return sql.join(
+    conditions.map((condition) => sql`(${condition})`),
+    sql` OR `,
+  )
 }
 
 function all(...conditions: Condition[]): Condition {
-  return [
-    conditions.map(([sql]) => `(${sql})`).join(" AND "),
-    conditions.flatMap(([, params]) => params),
-  ]
+  return sql.join(
+    conditions.map((condition) => sql`(${condition})`),
+    sql` AND `,
+  )
 }
 
 /**
@@ -129,7 +124,7 @@ function all(...conditions: Condition[]): Condition {
  * of the same kind.
  */
 export async function catalogueCandidates(
-  db: D1Database,
+  db: Database,
   query: string,
   flavors?: readonly Flavor[],
 ): Promise<CatalogEntry[]> {
@@ -138,30 +133,44 @@ export async function catalogueCandidates(
     throw new RangeError(`A query may have at most ${MAX_QUERY_WORDS} distinct words.`)
   const q = normaliseName(query)
   if (words.length === 0 || !q) return []
-  const columns = "id, name, author, version, updated_at, downloads_monthly, versions, folders, url"
   // The flavor filter runs before the cap, or a broad query could fill the cap with rows for
   // other flavors that ranking then drops. Catalogue rows are "unknown" for Forever, so a filter
   // that includes Forever keeps every row.
   const mask = flavors?.length && !flavors.includes("forever") ? flavorMask(flavors) : 0
-  const flavorSql = mask ? " AND (flavors & ?) != 0" : ""
-  const select = ([condition, params]: Condition) =>
+  const { catalogue } = schema
+  const select = (condition: Condition) =>
     db
-      .prepare(
-        `SELECT ${columns} FROM catalogue WHERE id IN (SELECT rowid FROM catalogue_fts WHERE ${condition})${flavorSql}
-         ORDER BY downloads_monthly DESC LIMIT ${MAX_CANDIDATES}`,
+      .select({
+        id: catalogue.id,
+        name: catalogue.name,
+        author: catalogue.author,
+        version: catalogue.version,
+        updated_at: catalogue.updatedAt,
+        downloads_monthly: catalogue.downloadsMonthly,
+        versions: catalogue.versions,
+        folders: catalogue.folders,
+        url: catalogue.url,
+      })
+      .from(catalogue)
+      .where(
+        and(
+          sql`${catalogue.id} IN (SELECT rowid FROM catalogue_fts WHERE ${condition})`,
+          mask ? sql`(${catalogue.flavors} & ${mask}) != 0` : undefined,
+        ),
       )
-      .bind(...params, ...(mask ? [mask] : []))
+      .orderBy(desc(catalogue.downloadsMonthly))
+      .limit(MAX_CANDIDATES)
   // search_text separates the name and each folder with a space, so a field boundary is the
   // start, the end or a space.
-  const results = await db.batch<CatalogueRow>([
+  const results: CatalogueRow[][] = await db.batch([
     select(
-      any(["search_text = ?", [q]], startsWith(`${q} `), endsWith(` ${q}`), contains(` ${q} `)),
+      any(sql`search_text = ${q}`, startsWith(`${q} `), endsWith(` ${q}`), contains(` ${q} `)),
     ),
     select(any(startsWith(q), contains(` ${q}`))),
     select(all(...words.map(contains))),
   ])
   const byId = new Map<number, CatalogueRow>()
-  for (const row of results.flatMap((r) => r.results)) if (!byId.has(row.id)) byId.set(row.id, row)
+  for (const row of results.flat()) if (!byId.has(row.id)) byId.set(row.id, row)
   return [...byId.values()].map(toEntry)
 }
 

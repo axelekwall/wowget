@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers"
 import { describe, expect, test } from "vite-plus/test"
 
 import { publishVersion } from "../src/admin/operations.ts"
+import { database } from "../src/db/index.ts"
 import { createApp } from "../src/index.ts"
 
 const rpc = exports.AdminRpc
@@ -135,19 +136,21 @@ describe("AdminRpc.publishVersion", () => {
     expect(await rpc.publishVersion("release", document("5.0.0"))).toMatchObject({ ok: true })
     let raced = false
     // A database whose first batch lands after another publication of a newer version.
-    const db = new Proxy(env.DB, {
+    const binding = new Proxy(env.DB, {
       get(target, key) {
         if (key !== "batch") return Reflect.get(target, key).bind(target)
         return async (statements: D1PreparedStatement[]) => {
           if (!raced) {
             raced = true
-            await publishVersion(env.DB, document("5.2.0"), "release", new Date())
+            await publishVersion(database(env.DB), document("5.2.0"), "release", new Date())
           }
           return target.batch(statements)
         }
       },
     })
-    expect(await publishVersion(db, document("5.1.0"), "release", new Date())).toMatchObject({
+    expect(
+      await publishVersion(database(binding), document("5.1.0"), "release", new Date()),
+    ).toMatchObject({
       ok: false,
       code: "conflict",
     })

@@ -1,9 +1,11 @@
+import { eq } from "drizzle-orm"
 import { Hono, type Context, type MiddlewareHandler } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { HTTPException } from "hono/http-exception"
 
 import { adminApp } from "./admin/routes.tsx"
 import { apiError } from "./api-error.ts"
+import { database, schema } from "./db/index.ts"
 import type { Env } from "./env.ts"
 import { isFlavor, type Flavor } from "./flavor.ts"
 import type { FetchFn } from "./http.ts"
@@ -53,9 +55,11 @@ export function createApp(options: AppOptions = {}) {
   const app = new Hono<{ Bindings: Env }>()
 
   app.get("/v1/version", async (c) => {
-    const row = await c.env.DB.prepare("SELECT body FROM app_version WHERE id = 1").first<{
-      body: string
-    }>()
+    const { appVersion } = schema
+    const [row] = await database(c.env.DB)
+      .select({ body: appVersion.body })
+      .from(appVersion)
+      .where(eq(appVersion.id, 1))
     if (!row)
       return apiError(c, 404, "not_found", "No release has been published to the service yet.")
     return c.body(row.body, 200, {
@@ -65,7 +69,7 @@ export function createApp(options: AppOptions = {}) {
   })
 
   app.get("/v1/registry", async (c) => {
-    const registry = await loadRegistry(c.env.DB)
+    const registry = await loadRegistry(database(c.env.DB))
     const etag = registryEtag(registry.version)
     if (sameEtag(c.req.header("if-none-match"), etag)) return c.body(null, 304, { ETag: etag })
     return c.json(registryDocument(registry), 200, { ETag: etag })
@@ -94,9 +98,10 @@ export function createApp(options: AppOptions = {}) {
       if (items.length > MAX_ITEMS)
         return apiError(c, 413, "too_large", `At most ${MAX_ITEMS} items per request.`)
 
-      const { entries } = await loadRegistry(c.env.DB)
+      const db = database(c.env.DB)
+      const { entries } = await loadRegistry(db)
       const { results, upstreamRequests } = await resolveItems(items, {
-        db: c.env.DB,
+        db,
         fetch: upstreamFetch,
         githubToken: c.env.GITHUB_TOKEN || undefined,
         registry: new Map(entries.map((e) => [e.source.toLowerCase(), e])),
@@ -149,10 +154,11 @@ export function createApp(options: AppOptions = {}) {
         )
       }
 
-      const { entries } = await loadRegistry(c.env.DB)
+      const db = database(c.env.DB)
+      const { entries } = await loadRegistry(db)
       const result = await search(
         {
-          db: c.env.DB,
+          db,
           fetch: upstreamFetch,
           githubToken: c.env.GITHUB_TOKEN || undefined,
           registry: entries,
