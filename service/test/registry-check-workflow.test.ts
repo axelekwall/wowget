@@ -2,6 +2,7 @@ import { introspectWorkflowInstance } from "cloudflare:test"
 import { env } from "cloudflare:workers"
 import { describe, expect, test } from "vite-plus/test"
 
+import { database } from "../src/db/index.ts"
 import type { EntryReport } from "../src/registry-check/check.ts"
 import { recordCheck } from "../src/registry-check/record.ts"
 
@@ -55,7 +56,7 @@ describe("recordCheck", () => {
     const before = await version()
     expect(
       await recordCheck(
-        env.DB,
+        database(env.DB),
         id,
         { report: report("Questie", [], [], []), seen: await seen("Questie") },
         NOW,
@@ -70,9 +71,9 @@ describe("recordCheck", () => {
     const { id } = await entry("Questie")
     const before = await version()
     const found = report("Questie", ["classic"], ["Questie"], ["installs on classic only"])
-    expect(await recordCheck(env.DB, id, { report: found, seen: await seen("Questie") }, NOW)).toBe(
-      "updated",
-    )
+    expect(
+      await recordCheck(database(env.DB), id, { report: found, seen: await seen("Questie") }, NOW),
+    ).toBe("updated")
     const after = await entry("Questie")
     expect(JSON.parse(after.flavors)).toEqual(["classic"])
     expect(JSON.parse(after.folders)).toEqual(["Questie"])
@@ -92,20 +93,20 @@ describe("recordCheck", () => {
       folders: [],
       mismatches: ["installs on no flavor"],
     }
-    expect(await recordCheck(env.DB, id, { report: none, seen: await seen("Questie") }, NOW)).toBe(
-      "failing",
-    )
+    expect(
+      await recordCheck(database(env.DB), id, { report: none, seen: await seen("Questie") }, NOW),
+    ).toBe("failing")
     expect((await entry("Questie")).disabled).toBeNull()
-    expect(await recordCheck(env.DB, id, { report: none, seen: await seen("Questie") }, NOW)).toBe(
-      "disabled",
-    )
+    expect(
+      await recordCheck(database(env.DB), id, { report: none, seen: await seen("Questie") }, NOW),
+    ).toBe("disabled")
     expect((await entry("Questie")).disabled).toBe(
       "installs on no flavor (checked 2026-12-01): no release",
     )
     const v = await version()
     expect(
       await recordCheck(
-        env.DB,
+        database(env.DB),
         id,
         { report: { ...none, mismatches: [] }, seen: await seen("Questie") },
         NOW,
@@ -118,9 +119,9 @@ describe("recordCheck", () => {
       ["Questie"],
       ["is disabled, but installs on classic"],
     )
-    expect(await recordCheck(env.DB, id, { report: back, seen: await seen("Questie") }, NOW)).toBe(
-      "enabled",
-    )
+    expect(
+      await recordCheck(database(env.DB), id, { report: back, seen: await seen("Questie") }, NOW),
+    ).toBe("enabled")
     expect((await entry("Questie")).disabled).toBeNull()
   })
 
@@ -137,16 +138,20 @@ describe("recordCheck", () => {
       ["Questie"],
       ["is disabled, but installs on classic"],
     )
-    expect(await recordCheck(env.DB, id, { report: installs, seen: "x" }, NOW)).toBe("ok")
+    expect(await recordCheck(database(env.DB), id, { report: installs, seen: "x" }, NOW)).toBe("ok")
     expect((await entry("Questie")).disabled).toBe("installs on no flavor (by hand)")
-    expect(await recordCheck(env.DB, id, { report: installs, seen: "older" }, NOW)).toBe("stale")
+    expect(await recordCheck(database(env.DB), id, { report: installs, seen: "older" }, NOW)).toBe(
+      "stale",
+    )
     expect((await entry("Questie")).disabled).toBe("installs on no flavor (by hand)")
   })
 
   test("leaves the entry as it was after a failed check", async () => {
     const before = await entry("Questie")
     const v = await version()
-    expect(await recordCheck(env.DB, before.id, { error: "GitHub rate limit" }, NOW)).toBe("error")
+    expect(
+      await recordCheck(database(env.DB), before.id, { error: "GitHub rate limit" }, NOW),
+    ).toBe("error")
     expect(await entry("Questie")).toEqual(before)
     expect(await version()).toBe(v)
     expect(await check(before.id)).toEqual({ outcome: "error", detail: '"GitHub rate limit"' })

@@ -1,3 +1,6 @@
+import { asc, inArray } from "drizzle-orm"
+
+import { type Database, schema } from "./db/index.ts"
 import { FLAVORS, isFlavor, type Flavor } from "./flavor.ts"
 import { parseSource } from "./sources/parse.ts"
 
@@ -183,27 +186,28 @@ export interface Registry {
   entries: RegistryEntry[]
 }
 
-interface RegistryRow {
-  name: string
-  source: string
-  aliases: string
-  flavors: string
-  folders: string
-  description: string | null
-  disabled: string | null
-}
-
-export async function loadRegistry(db: D1Database): Promise<Registry> {
+export async function loadRegistry(db: Database): Promise<Registry> {
+  const { registryAddons, registryMeta } = schema
   const [rows, meta] = await db.batch([
-    db.prepare(
-      "SELECT name, source, aliases, flavors, folders, description, disabled FROM registry_addons ORDER BY rank, id",
-    ),
-    db.prepare("SELECT key, value FROM registry_meta WHERE key IN ('version', 'updated_at')"),
+    db
+      .select({
+        name: registryAddons.name,
+        source: registryAddons.source,
+        aliases: registryAddons.aliases,
+        flavors: registryAddons.flavors,
+        folders: registryAddons.folders,
+        description: registryAddons.description,
+        disabled: registryAddons.disabled,
+      })
+      .from(registryAddons)
+      .orderBy(asc(registryAddons.rank), asc(registryAddons.id)),
+    db
+      .select({ key: registryMeta.key, value: registryMeta.value })
+      .from(registryMeta)
+      .where(inArray(registryMeta.key, ["version", "updated_at"])),
   ])
-  const values = new Map(
-    (meta!.results as { key: string; value: string }[]).map((r) => [r.key, r.value]),
-  )
-  const entries = (rows!.results as RegistryRow[]).map((r) => {
+  const values = new Map(meta.map((r) => [r.key, r.value]))
+  const entries = rows.map((r) => {
     const entry: RegistryEntry = {
       name: r.name,
       source: r.source,

@@ -4,6 +4,7 @@ import { csrf } from "hono/csrf"
 import type { Child } from "hono/jsx"
 
 import { apiError } from "../api-error.ts"
+import { database } from "../db/index.ts"
 import type { Env } from "../env.ts"
 import { isFlavor, type Flavor } from "../flavor.ts"
 import { ipHash } from "../ratelimit.ts"
@@ -121,7 +122,7 @@ export function adminApp(options: { now: () => number }) {
   app.get("/", (c) => c.redirect("/admin/registry"))
 
   app.get("/registry", async (c) => {
-    const { version, entries } = await registryView(c.env.DB)
+    const { version, entries } = await registryView(database(c.env.DB))
     return page(
       c,
       "Registry",
@@ -141,7 +142,7 @@ export function adminApp(options: { now: () => number }) {
     const { input, problems } = await readEntryForm(c)
     const result = problems.length
       ? { ok: false as const, problems }
-      : await applyChange(c.env.DB, { action: "add", input }, actor(c), now())
+      : await applyChange(database(c.env.DB), { action: "add", input }, actor(c), now())
     if (result.ok) return c.redirect(`/admin/registry/${result.id}`, 303)
     return page(
       c,
@@ -151,7 +152,8 @@ export function adminApp(options: { now: () => number }) {
     )
   })
 
-  const entryById = (c: Context<AdminEnv>) => entryView(c.env.DB, Number(c.req.param("id")))
+  const entryById = (c: Context<AdminEnv>) =>
+    entryView(database(c.env.DB), Number(c.req.param("id")))
   const notFound = (c: Context<AdminEnv>) =>
     page(c, "Not found", <p>No such registry entry.</p>, 404)
 
@@ -187,7 +189,12 @@ export function adminApp(options: { now: () => number }) {
     const { input, problems } = await readEntryForm(c)
     const result = problems.length
       ? { ok: false as const, problems }
-      : await applyChange(c.env.DB, { action: "edit", id: entry.id, input }, actor(c), now())
+      : await applyChange(
+          database(c.env.DB),
+          { action: "edit", id: entry.id, input },
+          actor(c),
+          now(),
+        )
     if (result.ok) return c.redirect(`/admin/registry/${entry.id}`, 303)
     return page(
       c,
@@ -211,7 +218,7 @@ export function adminApp(options: { now: () => number }) {
       const reason = (await c.req.formData()).get("reason")
       change = { action, id: entry.id, reason: typeof reason === "string" ? reason : "" }
     } else change = { action, id: entry.id }
-    const result = await applyChange(c.env.DB, change, actor(c), now())
+    const result = await applyChange(database(c.env.DB), change, actor(c), now())
     if (result.ok)
       return c.redirect(
         action === "delete" ? "/admin/registry" : `/admin/registry/${entry.id}`,
@@ -230,7 +237,9 @@ export function adminApp(options: { now: () => number }) {
     )
   })
 
-  app.get("/audit", async (c) => page(c, "Audit", <AuditList rows={await listAudit(c.env.DB)} />))
+  app.get("/audit", async (c) =>
+    page(c, "Audit", <AuditList rows={await listAudit(database(c.env.DB))} />),
+  )
 
   app.post("/api/version", async (c) => {
     let body: unknown
@@ -239,7 +248,7 @@ export function adminApp(options: { now: () => number }) {
     } catch {
       return apiError(c, 400, "bad_request", "The request body is not valid JSON.")
     }
-    const result = await publishVersion(c.env.DB, body, actor(c), now())
+    const result = await publishVersion(database(c.env.DB), body, actor(c), now())
     if (result.ok) return c.json({ version: result.version })
     const [message = ""] = result.problems
     return result.code === "conflict"

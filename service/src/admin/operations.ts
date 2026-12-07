@@ -1,5 +1,7 @@
+import { eq, sql } from "drizzle-orm"
 import * as z from "zod"
 
+import { type Database, database, schema } from "../db/index.ts"
 import type { Env } from "../env.ts"
 import { FLAVORS } from "../flavor.ts"
 import { latestChecks, type CheckResult } from "../registry-check/record.ts"
@@ -65,7 +67,7 @@ export type EntryView = AdminEntry & { check: CheckResult | null }
 
 /** Every entry in rank order with its latest check, and the registry version. */
 export async function registryView(
-  db: D1Database,
+  db: Database,
 ): Promise<{ version: number; entries: EntryView[] }> {
   const [entries, registry, checks] = await Promise.all([
     listEntries(db),
@@ -78,11 +80,11 @@ export async function registryView(
   }
 }
 
-async function findEntry(db: D1Database, id: number): Promise<AdminEntry | undefined> {
+async function findEntry(db: Database, id: number): Promise<AdminEntry | undefined> {
   return (await listEntries(db)).find((e) => e.id === id)
 }
 
-export async function entryView(db: D1Database, id: number): Promise<EntryView | undefined> {
+export async function entryView(db: Database, id: number): Promise<EntryView | undefined> {
   const entry = await findEntry(db, id)
   if (!entry) return undefined
   return { ...entry, check: (await latestChecks(db)).get(id) ?? null }
@@ -94,7 +96,7 @@ export async function recheckEntry(
   id: number,
   now: number,
 ): Promise<{ ok: true; instanceId: string } | Failure> {
-  const entry = await findEntry(env.DB, id)
+  const entry = await findEntry(database(env.DB), id)
   if (!entry) return { ok: false, code: "not_found", problems: ["No such registry entry."] }
   // The instance ID names the entry and the minute, so a double submit starts one check.
   const minute = new Date(now).toISOString().slice(0, 16).replace(/[-:T]/g, "")
@@ -112,7 +114,7 @@ export async function recheckEntry(
  * conflict; the same version again replaces it.
  */
 export async function publishVersion(
-  db: D1Database,
+  db: Database,
   document: unknown,
   actor: string,
   now: Date,
@@ -128,10 +130,11 @@ export async function publishVersion(
   const at = now.toISOString()
   // D1 has no interactive transactions: the guard fails the batch, which then writes nothing, when
   // another publication landed after the read; the next attempt compares against that one.
+  const { appVersion } = schema
+  const readBody = async () =>
+    (await db.select({ body: appVersion.body }).from(appVersion).where(eq(appVersion.id, 1)))[0]
   for (let attempt = 0; ; attempt++) {
-    const current = await db
-      .prepare("SELECT body FROM app_version WHERE id = 1")
-      .first<{ body: string }>()
+    const current = await readBody()
     if (current) {
       const stored = (JSON.parse(current.body) as { app: { version: string } }).app.version
       if (compareVersions(version, stored) < 0) {
@@ -144,24 +147,21 @@ export async function publishVersion(
     }
     try {
       await db.batch([
+        db.run(
+          sql`SELECT CASE WHEN (SELECT body FROM app_version WHERE id = 1) IS ${current?.body ?? null} THEN 1 ELSE json('version changed') END`,
+        ),
         db
-          .prepare(
-            "SELECT CASE WHEN (SELECT body FROM app_version WHERE id = 1) IS ? THEN 1 ELSE json('version changed') END",
-          )
-          .bind(current?.body ?? null),
-        db
-          .prepare(
-            `INSERT INTO app_version (id, body, updated_at) VALUES (1, ?, ?)
-             ON CONFLICT (id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`,
-          )
-          .bind(JSON.stringify(parsed.data), at),
+          .insert(appVersion)
+          .values({ id: 1, body: JSON.stringify(parsed.data), updatedAt: at })
+          .onConflictDoUpdate({
+            target: appVersion.id,
+            set: { body: sql`excluded.body`, updatedAt: sql`excluded.updated_at` },
+          }),
         audit(db, at, actor, "publish", null, { version }),
       ])
       break
     } catch (err) {
-      const after = await db
-        .prepare("SELECT body FROM app_version WHERE id = 1")
-        .first<{ body: string }>()
+      const after = await readBody()
       if (attempt >= 2 || after?.body === current?.body) throw err
     }
   }

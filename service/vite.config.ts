@@ -27,6 +27,8 @@ export default defineConfig({
           name: "workerd",
           include: ["test/**/*.test.ts"],
           setupFiles: ["./test/apply-migrations.ts"],
+          // app-kit's contract suite and these tests share one Vitest.
+          server: { deps: { inline: ["@axelekwall/app-kit"] } },
         },
       },
       {

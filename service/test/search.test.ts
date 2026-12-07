@@ -10,6 +10,7 @@ import {
   stageImport,
   stagingStatements,
 } from "../src/catalogue/import.ts"
+import { database } from "../src/db/index.ts"
 import { CachedHttp } from "../src/http.ts"
 import { parseRegistry } from "../src/registry.ts"
 import { githubSearchUrl, searchGithub } from "../src/search/github-search.ts"
@@ -102,8 +103,13 @@ const catalogueFetch = (filelist: unknown[]) =>
 /** Stages and applies an import of `filelist` against the test database, as the import Workflow does. */
 async function importCatalogue(filelist: unknown[]) {
   const id = `import-${crypto.randomUUID()}`
-  const staged = await stageImport(env.DB, catalogueFetch(filelist), id, "2026-11-21T00:00:00Z")
-  if (staged) await applyImport(env.DB, id, "2026-11-21T00:01:00Z")
+  const staged = await stageImport(
+    database(env.DB),
+    catalogueFetch(filelist),
+    id,
+    "2026-11-21T00:00:00Z",
+  )
+  if (staged) await applyImport(database(env.DB), id, "2026-11-21T00:01:00Z")
   return staged
 }
 
@@ -248,8 +254,10 @@ describe("catalogue import", () => {
       { id: 42, name: "Foo Renamed" },
     ])
     // The search index follows the table, and staging tables are emptied.
-    expect((await catalogueCandidates(env.DB, "renamed")).map((e) => e.id)).toEqual(["42"])
-    expect(await catalogueCandidates(env.DB, "mirror")).toEqual([])
+    expect((await catalogueCandidates(database(env.DB), "renamed")).map((e) => e.id)).toEqual([
+      "42",
+    ])
+    expect(await catalogueCandidates(database(env.DB), "mirror")).toEqual([])
     const staged = await env.DB.prepare(
       "SELECT (SELECT COUNT(*) FROM catalogue_staging) + (SELECT COUNT(*) FROM catalogue_staging_removed) AS n",
     ).first<{ n: number }>()
@@ -262,7 +270,7 @@ describe("catalogue import", () => {
   test("a download with fewer than half the live entries is refused", async () => {
     await importCatalogue(FILELIST)
     await expect(
-      stageImport(env.DB, catalogueFetch([FILELIST[0]]), "small", "2026-11-21T00:00:00Z"),
+      stageImport(database(env.DB), catalogueFetch([FILELIST[0]]), "small", "2026-11-21T00:00:00Z"),
     ).rejects.toThrow(CatalogueTooSmallError)
     expect(await names()).toHaveLength(3)
   })
@@ -287,9 +295,9 @@ describe("catalogue import", () => {
     }>()
     expect(status?.status).toBe("abandoned")
     // Applying an abandoned import does nothing.
-    await expect(applyImport(env.DB, "unfinished", "2026-11-21T00:02:00Z")).rejects.toThrow(
-      "abandoned",
-    )
+    await expect(
+      applyImport(database(env.DB), "unfinished", "2026-11-21T00:02:00Z"),
+    ).rejects.toThrow("abandoned")
     expect((await names()).map((r) => r.name)).not.toContain("Unfinished")
   })
 
@@ -303,15 +311,15 @@ describe("catalogue import", () => {
       )
     await stage("running", "2026-11-21T00:30:00.000Z")
     await expect(
-      stageImport(env.DB, catalogueFetch(FILELIST), "newer", "2026-11-21T01:00:00.000Z"),
+      stageImport(database(env.DB), catalogueFetch(FILELIST), "newer", "2026-11-21T01:00:00.000Z"),
     ).rejects.toThrow(ImportBusyError)
     // The running import still applies.
-    await applyImport(env.DB, "running", "2026-11-21T01:01:00.000Z")
+    await applyImport(database(env.DB), "running", "2026-11-21T01:01:00.000Z")
     expect(await names()).toHaveLength(3)
 
     await stage("stale", "2026-11-21T00:00:00.000Z")
     await stageImport(
-      env.DB,
+      database(env.DB),
       catalogueFetch([...FILELIST, { UID: "9", UIName: "New" }]),
       "later",
       "2026-11-21T02:00:00.000Z",
@@ -325,12 +333,12 @@ describe("catalogue import", () => {
   })
 
   test("a retried import stages again under the same id", async () => {
-    await stageImport(env.DB, catalogueFetch(FILELIST), "retried", "2026-11-21T00:00:00Z")
-    await stageImport(env.DB, catalogueFetch(FILELIST), "retried", "2026-11-21T00:00:00Z")
-    await applyImport(env.DB, "retried", "2026-11-21T00:01:00Z")
+    await stageImport(database(env.DB), catalogueFetch(FILELIST), "retried", "2026-11-21T00:00:00Z")
+    await stageImport(database(env.DB), catalogueFetch(FILELIST), "retried", "2026-11-21T00:00:00Z")
+    await applyImport(database(env.DB), "retried", "2026-11-21T00:01:00Z")
     expect(await names()).toHaveLength(3)
     // Applying twice is harmless.
-    await applyImport(env.DB, "retried", "2026-11-21T00:02:00Z")
+    await applyImport(database(env.DB), "retried", "2026-11-21T00:02:00Z")
     await env.DB.prepare(applySql("retried", "2026-11-21T00:03:00Z")).run()
     expect(await names()).toHaveLength(3)
   })
@@ -353,7 +361,7 @@ describe("catalogue import", () => {
 
 describe("search over the registry and the catalogue", () => {
   const registry = parseRegistry(REGISTRY, { strict: true }).entries
-  const deps = (fetch = fakeFetch({}).fetch) => ({ db: env.DB, fetch, registry })
+  const deps = (fetch = fakeFetch({}).fetch) => ({ db: database(env.DB), fetch, registry })
 
   test("matches, de-duplicates and filters by flavor", async () => {
     // A WoWInterface copy of the disabled registry entry.
@@ -394,9 +402,14 @@ describe("search over the registry and the catalogue", () => {
 
   test("a word matches inside a folder name, and short words still match", async () => {
     await importCatalogue(FILELIST)
-    expect((await catalogueCandidates(env.DB, "bars")).map((e) => e.id)).toEqual(["7"])
-    expect((await catalogueCandidates(env.DB, "fo")).map((e) => e.id).sort()).toEqual(["42", "7"])
-    expect((await catalogueCandidates(env.DB, "foo options")).map((e) => e.id)).toEqual(["42"])
+    expect((await catalogueCandidates(database(env.DB), "bars")).map((e) => e.id)).toEqual(["7"])
+    expect((await catalogueCandidates(database(env.DB), "fo")).map((e) => e.id).sort()).toEqual([
+      "42",
+      "7",
+    ])
+    expect((await catalogueCandidates(database(env.DB), "foo options")).map((e) => e.id)).toEqual([
+      "42",
+    ])
   })
 
   test("every query word filters the lookup, so the cap cannot hide a row matching all of them", async () => {
@@ -411,18 +424,23 @@ describe("search over the registry and the catalogue", () => {
       ...decoys,
       { UID: "9", UIName: `${words.join(" ")} india`, UIDownloadMonthly: "1" },
     ])
-    const ids = (await catalogueCandidates(env.DB, `${words.join(" ")} india`)).map((e) => e.id)
+    const ids = (await catalogueCandidates(database(env.DB), `${words.join(" ")} india`)).map(
+      (e) => e.id,
+    )
     expect(ids).toEqual(["9"])
   })
 
   test("a name longer than D1's LIKE pattern limit still matches exactly and by prefix", async () => {
     const long = "Supercalifragilistic Expialidocious Raid Frame Enhancements"
     await importCatalogue([...FILELIST, { UID: "77", UIName: long, UIDir: ["SuperRaidFrames"] }])
-    expect((await catalogueCandidates(env.DB, long)).map((e) => e.id)).toEqual(["77"])
+    expect((await catalogueCandidates(database(env.DB), long)).map((e) => e.id)).toEqual(["77"])
     expect(
-      (await catalogueCandidates(env.DB, "Supercalifragilistic Expialidocious Raid Frame")).map(
-        (e) => e.id,
-      ),
+      (
+        await catalogueCandidates(
+          database(env.DB),
+          "Supercalifragilistic Expialidocious Raid Frame",
+        )
+      ).map((e) => e.id),
     ).toEqual(["77"])
     const rows = await search(deps(), { query: long, github: false, limit: 5 })
     expect(rows.rows.map((r) => r.source)).toEqual(["wowi:77"])
@@ -467,7 +485,7 @@ describe("search over the registry and the catalogue", () => {
       UIDownloadMonthly: String(i + 10),
     }))
     await importCatalogue([...many, { UID: "5", UIName: "Xyz", UIDownloadMonthly: "1" }])
-    const ids = (await catalogueCandidates(env.DB, "xyz")).map((e) => e.id)
+    const ids = (await catalogueCandidates(database(env.DB), "xyz")).map((e) => e.id)
     expect(ids).toHaveLength(501)
     expect(ids).toContain("5")
     expect(ids).toContain("1599")

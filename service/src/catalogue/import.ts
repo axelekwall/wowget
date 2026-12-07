@@ -1,3 +1,6 @@
+import { eq, sql } from "drizzle-orm"
+
+import { batch, type Database, schema } from "../db/index.ts"
 import type { FetchFn } from "../http.ts"
 import {
   CATALOG_URL,
@@ -204,13 +207,12 @@ export const STATEMENTS_PER_BATCH = 50
  * `importId`. Returns null when nothing changed.
  */
 export async function stageImport(
-  db: D1Database,
+  db: Database,
   fetch: FetchFn,
   importId: string,
   startedAt: string,
 ): Promise<StagedImport | null> {
-  const query: QueryFn = async (sql) =>
-    (await db.prepare(sql).all<Record<string, unknown>>()).results
+  const query: QueryFn = (text) => db.all<Record<string, unknown>>(sql.raw(text))
   checkNotBusy(await query(activeImportSql(importId, startedAt)))
   const entries = await downloadCatalogue(fetch)
   const live = await liveCatalogue(query)
@@ -219,7 +221,10 @@ export async function stageImport(
   if (diff.changed.length === 0 && diff.removed.length === 0) return null
   const statements = stagingStatements(importId, diff, entries.length, startedAt)
   for (const chunk of chunks(statements, STATEMENTS_PER_BATCH))
-    await db.batch(chunk.map((s) => db.prepare(s)))
+    await batch(
+      db,
+      chunk.map((text) => db.run(sql.raw(text))),
+    )
   return {
     importId,
     entries: entries.length,
@@ -233,15 +238,16 @@ export class ImportNotStagedError extends Error {}
 
 /** Applies a staged import. Applying one that is already applied does nothing. */
 export async function applyImport(
-  db: D1Database,
+  db: Database,
   importId: string,
   appliedAt: string,
 ): Promise<void> {
-  await db.prepare(applySql(importId, appliedAt)).run()
-  const row = await db
-    .prepare("SELECT status FROM catalogue_imports WHERE id = ?")
-    .bind(importId)
-    .first<{ status: string }>()
+  await db.run(sql.raw(applySql(importId, appliedAt)))
+  const { catalogueImports } = schema
+  const [row] = await db
+    .select({ status: catalogueImports.status })
+    .from(catalogueImports)
+    .where(eq(catalogueImports.id, importId))
   if (row?.status !== "applied")
     throw new ImportNotStagedError(
       `Import ${importId} was not applied (status: ${row?.status ?? "missing"}).`,
