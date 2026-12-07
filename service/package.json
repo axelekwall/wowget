@@ -29,11 +29,11 @@
   },
   "devDependencies": {
     "@axelekwall/app-kit": "https://github.com/axelekwall/app-kit/releases/download/v0.3.0/app-kit-0.3.0.tgz",
-    "@cloudflare/vite-plugin": "2.0.0-rc.6",
-    "@cloudflare/vitest-plugin": "1.10.0",
-    "@cloudflare/workers-types": "5.20261128.1",
+    "@cloudflare/vite-plugin": "2.0.0-rc.9",
+    "@cloudflare/vitest-plugin": "1.10.3",
+    "@cloudflare/workers-types": "5.20261203.1",
     "@types/node": "26.6.11",
-    "cf": "1.0.0-rc.6",
+    "cf": "1.0.0-rc.7",
     "vite-plus": "catalog:",
     "vitest": "catalog:"
   },
