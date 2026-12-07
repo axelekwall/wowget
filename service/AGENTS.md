@@ -16,7 +16,7 @@ vp run test              Vitest: the Worker in workerd with local D1, and app-ki
 vp run build             cf build: the Worker into .cloudflare/output/
 vp run dev               cf dev: the Worker in workerd through the Cloudflare Vite plugin
 vp run deploy            cf deploy: build and upload (needs Cloudflare credentials)
-vp run deploy:check      a cf deploy dry run of the build, checking the bindings (CI, after verify:full)
+vp run deploy:check      a cf deploy dry run of the last build, checking the bindings
 vp run deploy:prebuilt   cf deploy of that build (CI on main, with Cloudflare credentials)
 vp run migrate:local     apply migrations/ to the local D1 database
 vp run migrate:remote    apply migrations/ to Cloudflare's D1 database (CI on main)
@@ -27,4 +27,5 @@ vp run kit:sync          app-kit sync: rewrite the shared blocks and managed fil
 Run them in `service/`, with `vp`, Vite+'s global command, or `pnpm exec vp` without it.
 `tests/agents-commands.test.ts` holds this block and `package.json`'s scripts together. Node is
 pinned in `.node-version` and `engines`, pnpm in `packageManager`; `tests/toolchain.test.ts`
-holds them equal.
+holds them equal. `deploy:check` and `deploy:prebuilt` take the build `verify:full` or `build`
+made, so run one of those first, as CI does.

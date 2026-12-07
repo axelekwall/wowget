@@ -77,7 +77,6 @@ query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
   }
 }`;
 
-
 const RESOLVE = `
 mutation($thread: ID!) {
   resolveReviewThread(input: { threadId: $thread }) { thread { isResolved } }

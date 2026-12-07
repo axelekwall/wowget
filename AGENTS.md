@@ -98,9 +98,11 @@ install.sh, install.ps1   forward older install instructions to the release inst
 
 These take precedence over the shared workflow below where the two disagree.
 
+- **Also allowed without asking:** resolving review threads on pull requests you opened, and
+  requesting a Codex review (`@codex review`), within the limits of the loop below.
 - **Stop and ask, without proceeding, also for:** contradicting a spec or `docs/PLAN.md`; an
-  incompatible change to the manifest, state, registry or API formats; and any new dependency,
-  native or not.
+  incompatible change to the manifest, state, registry or API formats; any new dependency,
+  native or not; and creating tags or releases by hand (`release-on-merge.yml` releases).
 - **No decision log and no plan progress log.** Decisions a reviewer could question go in the
   pull request description under `Decisions:`. There is no `docs/decisions.md`, no
   `docs/plans/` and no `Active:` line: the open pull requests and the issues are the state.
@@ -110,8 +112,11 @@ These take precedence over the shared workflow below where the two disagree.
   review.
 - **Checks:** the shared workflow's gate is the service's. A change to `client/` runs the
   client's Pester tests and lint, and a change to `scripts/` their tests. Expected skips are
-  the POSIX-only client tests on Windows; any other skip is a finding.
-- **Worktrees:** remove a worktree once its pull requests are merged
+  the POSIX-only client tests on Windows and the two `mise.toml` tests in
+  `service/tests/toolchain.test.ts`, since wowget has no `mise.toml`; any other skip is a
+  finding. A pull request is done when CI is green and its Codex review is handled.
+- **The stack summary** is the report of step 7 below, posted on the stack's top pull request.
+- **Worktrees:** the main checkout stays on `main`. Remove a worktree once its pull requests are merged
   (`git worktree remove <path>`). Never work in temporary or scratch directories, which get
   cleaned up from under you.
 

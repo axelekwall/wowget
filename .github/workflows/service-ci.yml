@@ -6,10 +6,22 @@ on:
     paths:
       - "service/**"
       - ".github/workflows/service-ci.yml"
+      # app-kit's managed files, which service/tests/app-kit.test.ts holds in step.
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - ".claude/settings.json"
+      - ".githooks/pre-push"
+      - "scripts/pr-reviews.ts"
   pull_request:
     paths:
       - "service/**"
       - ".github/workflows/service-ci.yml"
+      # app-kit's managed files, which service/tests/app-kit.test.ts holds in step.
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - ".claude/settings.json"
+      - ".githooks/pre-push"
+      - "scripts/pr-reviews.ts"
 
 permissions:
   contents: read
