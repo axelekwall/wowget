@@ -1,19 +1,21 @@
 name: Client CI
 
 # The PowerShell client. Each job runs the PowerShell release pinned in client/runtime.json, not the
-# one the runner has installed.
+# one the runner has installed. Linux and Windows run on every change; macOS runs only in the macos
+# job, started by hand (workflow_dispatch), since macOS runners often never start.
 on:
   push:
     branches: [main]
     paths: ["client/**", ".github/workflows/client-ci.yml"]
   pull_request:
     paths: ["client/**", ".github/workflows/client-ci.yml"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: client-ci-${{ github.event.pull_request.number || github.sha }}
+  group: client-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -28,9 +30,6 @@ jobs:
           - os: windows-latest
             asset: win-x64
             exe: pwsh.exe
-          - os: macos-latest
-            asset: osx-arm64
-            exe: pwsh
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     defaults:
@@ -65,3 +64,78 @@ jobs:
       # local files, with the runtime archive downloaded above.
       - name: Installer smoke test
         run: '"$PWSH" -NoLogo -NoProfile -File client/tests/smoke-install.ps1 -RuntimeArchive "$RUNNER_TEMP/pwsh-archive"'
+
+  # The test job's checks on macOS, then the release workflow's install check: a release built with a
+  # throwaway key, installed with the built install.sh and the runtime downloaded from Microsoft, run,
+  # and removed with uninstall.sh. Started by hand from the Actions tab or with
+  # "gh workflow run client-ci.yml --ref <branch or tag>"; releases are not checked on macOS otherwise.
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PESTER_VERSION: 5.9.1
+      PSSCRIPTANALYZER_VERSION: 1.25.0
+      ASSET: osx-arm64
+      TAG: v0.0.0-ci
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the pinned PowerShell
+        run: |
+          url=$(jq -r --arg a "$ASSET" '.assets[$a].url' client/runtime.json)
+          sha=$(jq -r --arg a "$ASSET" '.assets[$a].sha256' client/runtime.json)
+          archive="$RUNNER_TEMP/pwsh-archive"
+          curl -fsSL --retry 3 -o "$archive" "$url"
+          echo "$sha  $archive" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/pwsh"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/pwsh"
+          chmod +x "$RUNNER_TEMP/pwsh/pwsh"
+          echo "PWSH=$RUNNER_TEMP/pwsh/pwsh" >> "$GITHUB_ENV"
+          echo "PSModulePath=$RUNNER_TEMP/modules" >> "$GITHUB_ENV"
+      - name: Install Pester and PSScriptAnalyzer
+        run: |
+          mkdir -p "$RUNNER_TEMP/modules"
+          "$PWSH" -NoLogo -NoProfile -Command "\$PSVersionTable.PSVersion.ToString(); Save-PSResource -Name Pester -Version $PESTER_VERSION -Path '$RUNNER_TEMP/modules' -Repository PSGallery -TrustRepository; Save-PSResource -Name PSScriptAnalyzer -Version $PSSCRIPTANALYZER_VERSION -Path '$RUNNER_TEMP/modules' -Repository PSGallery -TrustRepository"
+      - name: Pester
+        run: '"$PWSH" -NoLogo -NoProfile -File client/tests/run.ps1'
+      - name: PSScriptAnalyzer
+        run: '"$PWSH" -NoLogo -NoProfile -File client/tests/run.ps1 -Lint'
+      - name: Installer smoke test
+        run: '"$PWSH" -NoLogo -NoProfile -File client/tests/smoke-install.ps1 -RuntimeArchive "$RUNNER_TEMP/pwsh-archive"'
+      # From here, the release workflow's pull request build and its verify steps for macOS and Linux.
+      - name: Build a release signed with a throwaway key
+        env:
+          RELEASE_REPO: ${{ github.repository }}
+          SERVICE_URL: https://${{ vars.WOWGET_DOMAIN || 'wowget.aews.dev' }}
+        run: |
+          openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$RUNNER_TEMP/key.pem"
+          # macOS's base64 has no -w0.
+          openssl pkey -in "$RUNNER_TEMP/key.pem" -pubout -outform DER | base64 | tr -d '\n' > "$RUNNER_TEMP/public-key.txt"
+          "$PWSH" -NoLogo -NoProfile -File client/build-release.ps1 -Version "$TAG" -OutDir "$RUNNER_TEMP/release" -RegistryJson client/tests/registry.json -ReleaseRepo "$RELEASE_REPO" -ServiceUrl "$SERVICE_URL" -PublicKeyPath "$RUNNER_TEMP/public-key.txt" -SigningKeyPath "$RUNNER_TEMP/key.pem"
+          ls -l "$RUNNER_TEMP/release"
+      - name: Set the install environment
+        run: |
+          version="${TAG#v}"
+          {
+            echo "VERSION=$version"
+            echo "WOWGET_VERSION=$version"
+            echo "WOWGET_DOWNLOAD_BASE=file://$RUNNER_TEMP/release"
+            echo "WOWGET_INSTALL_DIR=$RUNNER_TEMP/wowget"
+            echo "WOWGET_API_URL=off"
+            echo "WOWGET_SKIP_PATH=1"
+          } >> "$GITHUB_ENV"
+      - name: install.sh
+        run: |
+          sh "$RUNNER_TEMP/release/install.sh"
+          out="$("$HOME/.local/bin/wowget" --version)"
+          echo "$out"
+          test "$out" = "wowget $VERSION"
+          "$HOME/.local/bin/wowget" --help > /dev/null
+      - name: uninstall.sh
+        run: |
+          sh "$RUNNER_TEMP/release/uninstall.sh"
+          test ! -e "$HOME/.local/bin/wowget"
+          test ! -e "$WOWGET_INSTALL_DIR"
