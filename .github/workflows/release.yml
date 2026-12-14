@@ -1,8 +1,10 @@
 name: Release
 
 # Builds the PowerShell client's release (client/build-release.ps1), installs it with the built
-# installers on every platform, and only then publishes it as a GitHub release. A pull request that
+# installers on Linux and Windows, and only then publishes it as a GitHub release. A pull request that
 # changes the release builds and installs a release signed with a throwaway key and publishes nothing.
+# macOS is not checked here, since macOS runners often never start and the release would wait for
+# one: the macos job in client-ci.yml, started by hand, runs the same install check on macOS.
 on:
   # A tag pushed by hand releases that tag.
   push:
@@ -109,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

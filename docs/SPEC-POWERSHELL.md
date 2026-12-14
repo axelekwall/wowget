@@ -114,10 +114,15 @@ push code to clients:
   `openssl pkey -in key.pem -pubout -outform DER | base64` (on one line) for
   `client/release-public-key.txt`.
 - `release.yml` builds the release, installs it from the build artifact with
-  the built installers on Windows (in Windows PowerShell 5.1), macOS and
-  Linux, and only then creates the GitHub release, so a release that does not
-  install never becomes the latest one. On a pull request that changes the
+  the built installers on Windows (in Windows PowerShell 5.1) and Linux, and
+  only then creates the GitHub release, so a release that does not install
+  there never becomes the latest one. On a pull request that changes the
   release it builds with a throwaway key and publishes nothing.
+- macOS is not verified before a release is published: macOS runners often
+  never start, and the release would wait for one. The `macos` job in
+  `client-ci.yml`, started by hand (`gh workflow run client-ci.yml --ref
+  <branch or tag>` or the Actions tab), builds a release with a throwaway key
+  from that commit and runs the same install and uninstall check on macOS.
 - The public key is defined once, in `client/release-public-key.txt` (base64
   SubjectPublicKeyInfo). The build script copies it into the zip, where the
   module reads it from the app directory, and fills it into both installers.
@@ -850,8 +855,9 @@ Keep tokens out of URLs, logs, and command output.
 ## Tests and CI
 
 - Pester 5 and PSScriptAnalyzer, installed in CI only.
-- CI runs tests on Linux, Windows and macOS with the pinned PowerShell from
-  `runtime.json`. Tests use explicit temp directories and a fake HTTP
+- CI runs tests on Linux and Windows with the pinned PowerShell from
+  `runtime.json`. The same tests run on macOS only in the `macos` job of
+  `client-ci.yml`, started by hand. Tests use explicit temp directories and a fake HTTP
   layer. There are no live tests.
 - Installer smoke checks run the real launchers in temp roots and verify
   `wowget --version` and help output.
