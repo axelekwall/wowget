@@ -377,7 +377,6 @@ export class ZipReader {
   /** The index of the last entry with a data descriptor the stream has started. */
   private lastDescriptor: number | undefined
   private lost: Lost | undefined
-  private readonly countedErrors = new WeakSet<object>()
 
   private readonly limits: ZipLimits
 
@@ -547,17 +546,7 @@ export class ZipReader {
     const before = lines.kept
     step()
     this.tocBytes += lines.kept - before
-    if (this.tocBytes > this.limits.maxTocBytes) throw this.counted(this.tocError())
-  }
-
-  /**
-   * Marks a limit on the bytes the stream really inflated, which a wrong guess at where an entry
-   * ends does not add to, so going over it stands. Limits a wrong guess can reach, such as the entry
-   * count, are left to the central directory.
-   */
-  private counted(err: WowgetError) {
-    this.countedErrors.add(err)
-    return err
+    if (this.tocBytes > this.limits.maxTocBytes) throw this.tocError()
   }
 
   private feed(piece: Uint8Array, final: boolean) {
@@ -571,13 +560,13 @@ export class ZipReader {
   }
 
   /**
-   * Records an error the stream raised. After an entry with a data descriptor, any other error may
-   * come from a wrong guess at where that entry ends: the stream stops, and the end of the archive
-   * decides.
+   * Records an error the stream raised. After an entry with a data descriptor, any error, a limit
+   * included, may come from a wrong guess at where that entry ends, such as the headers of a zip
+   * stored inside it: the stream stops inflating, and the central directory decides at the end.
    */
   private fail(entry: StreamEntry | undefined, err: unknown) {
     if (this.error || this.lost) return
-    if (this.lastDescriptor !== undefined && !this.countedErrors.has(err as object)) {
+    if (this.lastDescriptor !== undefined) {
       const index = this.lastDescriptor
       const { name } = this.entries[index]!
       const why = entry && entry.name !== name ? `${entry.name}: ${messageOf(err)}` : messageOf(err)
@@ -632,7 +621,7 @@ export class ZipReader {
             )
           }
           this.unpacked += data.length
-          if (this.unpacked > this.limits.maxUnpackedBytes) throw this.counted(this.unpackedError())
+          if (this.unpacked > this.limits.maxUnpackedBytes) throw this.unpackedError()
           if (lines) {
             this.keepToc(lines, () => {
               lines.push(data)
