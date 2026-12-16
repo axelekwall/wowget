@@ -379,6 +379,7 @@ export class ZipReader {
   /** The index of the last entry with a data descriptor the stream has started. */
   private lastDescriptor: number | undefined
   private lost: Lost | undefined
+  private readonly countedErrors = new WeakSet<object>()
 
   private readonly limits: ZipLimits
 
@@ -543,7 +544,16 @@ export class ZipReader {
     const before = lines.kept
     step()
     this.tocBytes += lines.kept - before
-    if (this.tocBytes > this.limits.maxTocBytes) throw this.tocError()
+    if (this.tocBytes > this.limits.maxTocBytes) throw this.counted(this.tocError())
+  }
+
+  /**
+   * Marks a limit on what the stream really read: entries, names, and bytes inflated. A wrong guess
+   * at where an entry ends adds at most one entry, so going over these limits stands.
+   */
+  private counted(err: WowgetError) {
+    this.countedErrors.add(err)
+    return err
   }
 
   private feed(piece: Uint8Array, final: boolean) {
@@ -557,12 +567,13 @@ export class ZipReader {
   }
 
   /**
-   * Records an error the stream raised. After an entry with a data descriptor, it may come from a
-   * wrong guess at where that entry ends: the stream stops, and the end of the archive decides.
+   * Records an error the stream raised. After an entry with a data descriptor, any other error may
+   * come from a wrong guess at where that entry ends: the stream stops, and the end of the archive
+   * decides.
    */
   private fail(entry: StreamEntry | undefined, err: unknown) {
     if (this.error || this.lost) return
-    if (this.lastDescriptor !== undefined) {
+    if (this.lastDescriptor !== undefined && !this.countedErrors.has(err as object)) {
       const index = this.lastDescriptor
       const { name } = this.entries[index]!
       const why = entry && entry.name !== name ? `${entry.name}: ${messageOf(err)}` : messageOf(err)
@@ -585,15 +596,19 @@ export class ZipReader {
     const entry: StreamEntry = { name, compression, length: 0, done: false }
     try {
       if (this.entries.length >= this.limits.maxEntries) {
-        throw zipError(
-          `Refusing zip: it has more than the limit of ${this.limits.maxEntries} entries.`,
+        throw this.counted(
+          zipError(
+            `Refusing zip: it has more than the limit of ${this.limits.maxEntries} entries.`,
+          ),
         )
       }
       if (compression !== 0 && compression !== 8) {
         throw unreadable(`${name} uses unsupported compression ${compression}`)
       }
       this.directoryBytes += 46 + name.length
-      if (this.directoryBytes > this.limits.maxDirectoryBytes) throw directoryError(this.limits)
+      if (this.directoryBytes > this.limits.maxDirectoryBytes) {
+        throw this.counted(directoryError(this.limits))
+      }
       const toc = isToc(name)
       if (file.originalSize !== undefined) {
         entry.size = file.size
@@ -617,7 +632,7 @@ export class ZipReader {
             )
           }
           this.unpacked += data.length
-          if (this.unpacked > this.limits.maxUnpackedBytes) throw this.unpackedError()
+          if (this.unpacked > this.limits.maxUnpackedBytes) throw this.counted(this.unpackedError())
           if (lines) {
             this.keepToc(lines, () => {
               lines.push(data)
