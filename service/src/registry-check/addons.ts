@@ -1,4 +1,4 @@
-import { Unzip, UnzipInflate, type UnzipFile } from "fflate"
+import { Inflate, Unzip, UnzipInflate, type UnzipFile } from "fflate"
 
 import { WowgetError } from "../errors.ts"
 import {
@@ -70,9 +70,11 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : String
 /**
  * The error for an entry that puts its sizes in a data descriptor after its data. A streaming
  * reader can only find the end of such an entry by the next signature in the data, so a stored or
- * deflated file that happens to contain one is cut short. The client reads the central directory
- * and is not affected, so this is a "network" error: the check retries and keeps the entry's last
- * values instead of disabling an addon the client may install.
+ * deflated file that happens to contain one is cut short. The reader then reads the rest of the
+ * archive from the bytes it kept for the central directory; this error is for an entry that starts
+ * before them. The client reads the central directory and is not affected, so this is a "network"
+ * error: the check retries and keeps the entry's last values instead of disabling an addon the
+ * client may install.
  */
 const descriptorError = (name: string, why: string) =>
   new WowgetError(
@@ -287,6 +289,17 @@ interface StreamEntry {
   /** The bytes it unpacked to. */
   length: number
   done: boolean
+  /** For a .toc file, its `## Interface` lines once it is done. */
+  toc?: Uint8Array
+}
+
+/** Where the stream lost track of the entries: the entry whose end it guessed, and why it failed. */
+interface Lost {
+  index: number
+  name: string
+  why: string
+  /** How far into the archive the stream had read when it failed; the entry starts before. */
+  position: number
 }
 
 /**
@@ -340,8 +353,13 @@ const PIECE = 1024
  * to check that it can be read. Once the stream ends, the entries are compared with the central
  * directory, which the client reads, so both see the same files.
  *
+ * The stream finds the end of an entry with a data descriptor by the next signature, which its data
+ * can contain. When it loses track that way, it stops, and the entries from the one whose end it
+ * guessed onward are read from the kept last bytes, at the offsets and sizes the central directory
+ * gives, as the client reads them.
+ *
  * Throws a "zip" error when the archive cannot be read, has more entries or unpacks to more than
- * `limits`, an entry unpacks to more than it declares, or the local headers and the central
+ * `limits`, an entry unpacks to more or less than it declares, or the local headers and the central
  * directory disagree.
  */
 export class ZipReader {
@@ -358,6 +376,9 @@ export class ZipReader {
   /** What the entries' names would take in a central directory, which must fit the limit too. */
   private directoryBytes = 0
   private error: unknown
+  /** The index of the last entry with a data descriptor the stream has started. */
+  private lastDescriptor: number | undefined
+  private lost: Lost | undefined
 
   private readonly limits: ZipLimits
 
@@ -376,6 +397,8 @@ export class ZipReader {
     while (this.tailLength - this.tail[0]!.length >= this.limits.maxDirectoryBytes) {
       this.tailLength -= this.tail.shift()!.length
     }
+    // Once the entry the stream lost track at is out of the kept bytes, it can no longer be read.
+    if (this.lost && this.total - this.tailLength > this.lost.position) throw this.lostError()
     for (let i = 0; i < chunk.length; i += PIECE) this.feed(chunk.subarray(i, i + PIECE), false)
   }
 
@@ -384,10 +407,12 @@ export class ZipReader {
     this.feed(new Uint8Array(0), true)
     const tail = concat(this.tail)
     this.tail.length = 0
-    const directory = centralDirectory(tail, this.total - tail.length, this.limits).sort(
+    const tailStart = this.total - tail.length
+    const directory = centralDirectory(tail, tailStart, this.limits).sort(
       (a, b) => a.local - b.local,
     )
-    for (let i = 0; i < Math.max(directory.length, this.entries.length); i++) {
+    const compared = this.lost?.index ?? Math.max(directory.length, this.entries.length)
+    for (let i = 0; i < compared; i++) {
       const listed = directory[i]
       const read = this.entries[i]
       const previous = directory[i - 1]
@@ -421,32 +446,141 @@ export class ZipReader {
       if (agree) continue
       const name = (listed ?? read)!.name
       if (listed?.descriptor || (read && read.size === undefined)) {
-        throw descriptorError(name, "its local entry and central directory disagree")
+        // A stored entry the stream cut short at a signature in its data ends without an error.
+        this.lost = {
+          index: i,
+          name,
+          why: "its local entry and central directory disagree",
+          position: this.total,
+        }
+        break
       }
       throw zipError(
         `Refusing zip: its local headers and central directory disagree about ${name}.`,
       )
     }
+    if (this.lost) this.readFromTail(directory, tail, tailStart)
     return this.files
   }
 
+  /**
+   * Reads the entries from the one the stream lost track at onward out of the kept last bytes,
+   * where the central directory says they are, and puts them in place of what the stream found.
+   */
+  private readFromTail(directory: DirectoryEntry[], tail: Uint8Array, tailStart: number) {
+    const { index } = this.lost!
+    if (!directory[index] || directory[index].local < tailStart) throw this.lostError()
+    const kept = this.entries.slice(0, index)
+    this.files.clear()
+    this.unpacked = 0
+    this.tocBytes = 0
+    for (const entry of kept) {
+      this.files.set(entry.name, entry.toc)
+      this.unpacked += entry.length
+      this.tocBytes += entry.toc?.length ?? 0
+    }
+    let previous: { name: string; end: number } | undefined
+    for (const listed of directory.slice(index)) {
+      const { name } = listed
+      if (previous && listed.local < previous.end) {
+        throw zipError(`Refusing zip: ${name} overlaps ${previous.name} in its central directory.`)
+      }
+      const at = listed.local - tailStart
+      if (at + 30 > tail.length || u32(tail, at) !== 0x04034b50) {
+        throw unreadable(`the central directory points ${name} at no local header`)
+      }
+      const start = at + 30 + u16(tail, at + 26) + u16(tail, at + 28)
+      const end = start + listed.size
+      if (end > tail.length) throw unreadable(`${name} runs past the end of the archive`)
+      if (listed.compression !== 0 && listed.compression !== 8) {
+        throw unreadable(`${name} uses unsupported compression ${listed.compression}`)
+      }
+      this.files.set(name, this.inflateEntry(listed, tail.subarray(start, end)))
+      previous = { name, end: tailStart + end + (listed.descriptor ? 12 : 0) }
+    }
+  }
+
+  /** Inflates one entry the central directory delimits; returns its `## Interface` lines for a .toc file. */
+  private inflateEntry(listed: DirectoryEntry, data: Uint8Array): Uint8Array | undefined {
+    const { name, originalSize } = listed
+    const lines = isToc(name) ? new TocLines() : undefined
+    let length = 0
+    const take = (chunk: Uint8Array) => {
+      length += chunk.length
+      if (length > originalSize) {
+        throw zipError(
+          `Refusing zip: ${name} unpacks to more than the ${originalSize} bytes it declares.`,
+        )
+      }
+      this.unpacked += chunk.length
+      if (this.unpacked > this.limits.maxUnpackedBytes) throw this.unpackedError()
+      if (lines) this.keepToc(lines, () => lines.push(chunk))
+    }
+    try {
+      const inflater = listed.compression === 8 ? new Inflate((chunk) => take(chunk)) : undefined
+      for (let i = 0; i < data.length; i += PIECE) {
+        const piece = data.subarray(i, i + PIECE)
+        if (inflater) inflater.push(piece, i + PIECE >= data.length)
+        else take(piece)
+      }
+    } catch (err) {
+      if (err instanceof WowgetError) throw err
+      throw unreadable(`${name}: ${messageOf(err)}`)
+    }
+    if (length < originalSize) {
+      throw zipError(
+        `Refusing zip: ${name} unpacks to less than the ${originalSize} bytes it declares.`,
+      )
+    }
+    if (!lines) return undefined
+    let toc: Uint8Array | undefined
+    this.keepToc(lines, () => (toc = lines.end()))
+    return toc
+  }
+
+  /** Runs `step` on a .toc file's lines and counts what it kept against the limit. */
+  private keepToc(lines: TocLines, step: () => void) {
+    const before = lines.kept
+    step()
+    this.tocBytes += lines.kept - before
+    if (this.tocBytes > this.limits.maxTocBytes) throw this.tocError()
+  }
+
   private feed(piece: Uint8Array, final: boolean) {
+    if (this.lost) return
     try {
       this.unzip.push(piece, final)
     } catch (err) {
-      this.error ??= this.entryError(this.entries.at(-1), err)
+      this.fail(this.entries.at(-1), err)
     }
     if (this.error) throw this.error
   }
 
-  private entryError(entry: StreamEntry | undefined, err: unknown): unknown {
-    if (err instanceof WowgetError) return err
-    if (entry && entry.size === undefined) return descriptorError(entry.name, messageOf(err))
-    return unreadable(entry ? `${entry.name}: ${messageOf(err)}` : messageOf(err))
+  /**
+   * Records an error the stream raised. After an entry with a data descriptor, it may come from a
+   * wrong guess at where that entry ends: the stream stops, and the end of the archive decides.
+   */
+  private fail(entry: StreamEntry | undefined, err: unknown) {
+    if (this.error || this.lost) return
+    if (this.lastDescriptor !== undefined) {
+      const index = this.lastDescriptor
+      const { name } = this.entries[index]!
+      const why = entry && entry.name !== name ? `${entry.name}: ${messageOf(err)}` : messageOf(err)
+      this.lost = { index, name, why, position: this.total }
+      return
+    }
+    this.error =
+      err instanceof WowgetError
+        ? err
+        : unreadable(entry ? `${entry.name}: ${messageOf(err)}` : messageOf(err))
+  }
+
+  private lostError() {
+    return descriptorError(this.lost!.name, this.lost!.why)
   }
 
   private onFile(file: UnzipFile) {
-    if (this.error) return
+    if (this.error || this.lost) return
     const { name, compression } = file
     const entry: StreamEntry = { name, compression, length: 0, done: false }
     try {
@@ -469,10 +603,11 @@ export class ZipReader {
         if (this.declaredUnpacked > this.limits.maxUnpackedBytes) throw this.unpackedError()
       }
       this.entries.push(entry)
+      if (entry.size === undefined) this.lastDescriptor = this.entries.length - 1
       this.files.set(name, undefined)
       const lines = toc ? new TocLines() : undefined
       file.ondata = (err, data, final) => {
-        if (this.error) return
+        if (this.error || this.lost) return
         try {
           if (err) throw err
           entry.length += data.length
@@ -484,20 +619,20 @@ export class ZipReader {
           this.unpacked += data.length
           if (this.unpacked > this.limits.maxUnpackedBytes) throw this.unpackedError()
           if (lines) {
-            const before = lines.kept
-            lines.push(data)
-            if (final) this.files.set(name, lines.end())
-            this.tocBytes += lines.kept - before
-            if (this.tocBytes > this.limits.maxTocBytes) throw this.tocError()
+            this.keepToc(lines, () => {
+              lines.push(data)
+              if (final) entry.toc = lines.end()
+            })
+            if (final) this.files.set(name, entry.toc)
           }
           if (final) entry.done = true
         } catch (e) {
-          this.error ??= this.entryError(entry, e)
+          this.fail(entry, e)
         }
       }
       file.start()
     } catch (err) {
-      this.error ??= this.entryError(entry, err)
+      this.fail(entry, err)
     }
   }
 
