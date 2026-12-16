@@ -407,8 +407,7 @@ export class ZipReader {
     const directory = centralDirectory(tail, tailStart, this.limits).sort(
       (a, b) => a.local - b.local,
     )
-    const compared = this.lost?.index ?? Math.max(directory.length, this.entries.length)
-    for (let i = 0; i < compared; i++) {
+    for (let i = 0; i < Math.max(directory.length, this.entries.length); i++) {
       const listed = directory[i]
       const read = this.entries[i]
       const previous = directory[i - 1]
@@ -430,6 +429,8 @@ export class ZipReader {
           )
         }
       }
+      // From where the stream lost track, the entries are read as the directory gives them.
+      if (this.lost && i >= this.lost.index) continue
       const agree =
         listed &&
         read &&
@@ -448,7 +449,7 @@ export class ZipReader {
           name,
           why: "its local entry and central directory disagree",
         }
-        break
+        continue
       }
       throw zipError(
         `Refusing zip: its local headers and central directory disagree about ${name}.`,
@@ -475,7 +476,9 @@ export class ZipReader {
     if (directory.reduce((n, e) => n + e.originalSize, 0) > this.limits.maxUnpackedBytes) {
       throw this.unpackedError()
     }
-    if (!directory[index] || directory[index].local < tailStart) throw this.lostError()
+    // Only the last `maxDirectoryBytes` count, so the result does not depend on how the bytes arrived.
+    const keptFrom = Math.max(tailStart, this.total - this.limits.maxDirectoryBytes)
+    if (!directory[index] || directory[index].local < keptFrom) throw this.lostError()
     const kept = this.entries.slice(0, index)
     this.files.clear()
     this.unpacked = 0
