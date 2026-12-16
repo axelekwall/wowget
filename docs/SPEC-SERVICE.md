@@ -521,7 +521,9 @@ CREATE TABLE audit (
   stops, and that entry and the ones after it are read from the kept last
   16 MiB, at the offsets and sizes the central directory gives, as the client
   reads them, with the same limits. An entry that starts before those bytes
-  cannot be read that way, so the problem is an upstream failure instead.
+  cannot be read that way, so the problem is an upstream failure instead,
+  unless the central directory alone shows the client would refuse the zip
+  (an unsupported compression, or more than 1 GiB declared).
 - **WoWInterface catalogue**: a scheduled Workflow downloads and projects the
   catalogue fields listed in SPEC-SEARCH.md. Compare against the live D1
   catalogue and stage only changed rows and removed IDs. Apply the staged

@@ -456,6 +456,27 @@ describe("zip limits", () => {
     )
   })
 
+  test("refuse a zip whose central directory declares more than the limit after the stream lost track", () => {
+    const zip = zipWithDescriptors(
+      {
+        "Foo/art.blp": withSignature(0x04034b50),
+        "Foo/Foo.toc": text("## Interface: 11507\n"),
+        "Foo/pad.lua": crypto.getRandomValues(new Uint8Array(4000)),
+      },
+      { deflated: true },
+    )
+    const reader = new ZipReader({ ...ZIP_LIMITS, maxDirectoryBytes: 1024, maxUnpackedBytes: 5000 })
+    expect(() => {
+      for (let i = 0; i < zip.length; i += 100) reader.push(zip.subarray(i, i + 100))
+      reader.end()
+    }).toThrow(
+      expect.objectContaining({
+        code: "zip",
+        message: expect.stringContaining("unpacks to more than the limit"),
+      }),
+    )
+  })
+
   test("read the entry count and offset from a zip64 end record", () => {
     const plain = zipSync({ "Foo/Foo.toc": text("## Interface: 11507\n") })
     const eocd = plain.length - 22

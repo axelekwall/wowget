@@ -298,8 +298,6 @@ interface Lost {
   index: number
   name: string
   why: string
-  /** How far into the archive the stream had read when it failed; the entry starts before. */
-  position: number
 }
 
 /**
@@ -398,8 +396,6 @@ export class ZipReader {
     while (this.tailLength - this.tail[0]!.length >= this.limits.maxDirectoryBytes) {
       this.tailLength -= this.tail.shift()!.length
     }
-    // Once the entry the stream lost track at is out of the kept bytes, it can no longer be read.
-    if (this.lost && this.total - this.tailLength > this.lost.position) throw this.lostError()
     for (let i = 0; i < chunk.length; i += PIECE) this.feed(chunk.subarray(i, i + PIECE), false)
   }
 
@@ -452,7 +448,6 @@ export class ZipReader {
           index: i,
           name,
           why: "its local entry and central directory disagree",
-          position: this.total,
         }
         break
       }
@@ -467,9 +462,20 @@ export class ZipReader {
   /**
    * Reads the entries from the one the stream lost track at onward out of the kept last bytes,
    * where the central directory says they are, and puts them in place of what the stream found.
+   * What the client refuses from the central directory alone is refused first, wherever the
+   * entries start.
    */
   private readFromTail(directory: DirectoryEntry[], tail: Uint8Array, tailStart: number) {
     const { index } = this.lost!
+    const unsupported = directory.find((e) => e.compression !== 0 && e.compression !== 8)
+    if (unsupported) {
+      throw unreadable(
+        `${unsupported.name} uses unsupported compression ${unsupported.compression}`,
+      )
+    }
+    if (directory.reduce((n, e) => n + e.originalSize, 0) > this.limits.maxUnpackedBytes) {
+      throw this.unpackedError()
+    }
     if (!directory[index] || directory[index].local < tailStart) throw this.lostError()
     const kept = this.entries.slice(0, index)
     this.files.clear()
@@ -493,9 +499,6 @@ export class ZipReader {
       const start = at + 30 + u16(tail, at + 26) + u16(tail, at + 28)
       const end = start + listed.size
       if (end > tail.length) throw unreadable(`${name} runs past the end of the archive`)
-      if (listed.compression !== 0 && listed.compression !== 8) {
-        throw unreadable(`${name} uses unsupported compression ${listed.compression}`)
-      }
       this.files.set(name, this.inflateEntry(listed, tail.subarray(start, end)))
       previous = { name, end: tailStart + end + (listed.descriptor ? 12 : 0) }
     }
@@ -548,8 +551,9 @@ export class ZipReader {
   }
 
   /**
-   * Marks a limit on what the stream really read: entries, names, and bytes inflated. A wrong guess
-   * at where an entry ends adds at most one entry, so going over these limits stands.
+   * Marks a limit on the bytes the stream really inflated, which a wrong guess at where an entry
+   * ends does not add to, so going over it stands. Limits a wrong guess can reach, such as the entry
+   * count, are left to the central directory.
    */
   private counted(err: WowgetError) {
     this.countedErrors.add(err)
@@ -577,7 +581,7 @@ export class ZipReader {
       const index = this.lastDescriptor
       const { name } = this.entries[index]!
       const why = entry && entry.name !== name ? `${entry.name}: ${messageOf(err)}` : messageOf(err)
-      this.lost = { index, name, why, position: this.total }
+      this.lost = { index, name, why }
       return
     }
     this.error =
@@ -596,19 +600,15 @@ export class ZipReader {
     const entry: StreamEntry = { name, compression, length: 0, done: false }
     try {
       if (this.entries.length >= this.limits.maxEntries) {
-        throw this.counted(
-          zipError(
-            `Refusing zip: it has more than the limit of ${this.limits.maxEntries} entries.`,
-          ),
+        throw zipError(
+          `Refusing zip: it has more than the limit of ${this.limits.maxEntries} entries.`,
         )
       }
       if (compression !== 0 && compression !== 8) {
         throw unreadable(`${name} uses unsupported compression ${compression}`)
       }
       this.directoryBytes += 46 + name.length
-      if (this.directoryBytes > this.limits.maxDirectoryBytes) {
-        throw this.counted(directoryError(this.limits))
-      }
+      if (this.directoryBytes > this.limits.maxDirectoryBytes) throw directoryError(this.limits)
       const toc = isToc(name)
       if (file.originalSize !== undefined) {
         entry.size = file.size
