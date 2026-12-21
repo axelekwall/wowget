@@ -1,4 +1,4 @@
-import { Zip, ZipPassThrough, zipSync } from "fflate"
+import { Zip, ZipDeflate, ZipPassThrough, zipSync } from "fflate"
 import { describe, expect, test } from "vite-plus/test"
 
 import { CachedHttp, type FetchFn } from "../src/http.ts"
@@ -20,15 +20,21 @@ const digestHex = async (algorithm: string, bytes: Uint8Array) =>
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("")
 
-/** A zip whose entries are stored and put their sizes in a data descriptor after the data. */
-function zipWithDescriptors(files: Record<string, Uint8Array>): Uint8Array {
+/**
+ * A zip whose entries put their sizes in a data descriptor after the data: stored, or deflated at
+ * level 0, whose stored deflate blocks keep the file's bytes as they are.
+ */
+function zipWithDescriptors(
+  files: Record<string, Uint8Array>,
+  options: { deflated?: boolean } = {},
+): Uint8Array {
   const parts: Uint8Array[] = []
   const zip = new Zip((err, chunk) => {
     if (err) throw err
     parts.push(chunk)
   })
   for (const [name, data] of Object.entries(files)) {
-    const file = new ZipPassThrough(name)
+    const file = options.deflated ? new ZipDeflate(name, { level: 0 }) : new ZipPassThrough(name)
     zip.add(file)
     file.push(data, true)
   }
@@ -362,18 +368,111 @@ describe("zip limits", () => {
     expect(extractAddons(zip)[0]!.files.get("Foo.toc")).toEqual(toc)
   })
 
-  test("do not disable an addon whose data descriptor entry the stream cannot delimit", () => {
-    // A stored file containing the data descriptor signature ends there for a streaming reader.
+  /** 3000 bytes holding a zip signature in the middle, which a stream takes for the end of the data. */
+  const withSignature = (signature: number) => {
     const data = new Uint8Array(3000)
-    data.set([0x50, 0x4b, 0x07, 0x08], 1500)
-    const zip = zipWithDescriptors({
-      "Foo/Foo.toc": text("## Interface: 11507\n"),
-      "Foo/art.blp": data,
-    })
-    expect(() => extractAddons(zip)).toThrow(
+    new DataView(data.buffer).setUint32(1500, signature, true)
+    return data
+  }
+
+  test("read a deflated entry whose sizes follow its data when its data holds a signature", () => {
+    const toc = text("## Interface: 11507\n")
+    const zip = zipWithDescriptors(
+      { "Foo/art.blp": withSignature(0x04034b50), "Foo/Foo.toc": toc },
+      { deflated: true },
+    )
+    const local = new DataView(zip.buffer)
+    expect(local.getUint16(6, true) & 8).toBe(8)
+    expect(local.getUint16(8, true)).toBe(8)
+    expect([local.getUint32(18, true), local.getUint32(22, true)]).toEqual([0, 0])
+    for (const size of [zip.length, 100]) {
+      const reader = new ZipReader()
+      for (let i = 0; i < zip.length; i += size) reader.push(zip.subarray(i, i + size))
+      expect(reader.end()).toEqual(
+        new Map([
+          ["Foo/art.blp", undefined],
+          ["Foo/Foo.toc", toc],
+        ]),
+      )
+    }
+  })
+
+  test("read a stored entry whose sizes follow its data when its data holds a signature", () => {
+    const toc = text("## Interface: 11507\n")
+    const zip = zipWithDescriptors({ "Foo/art.blp": withSignature(0x08074b50), "Foo/Foo.toc": toc })
+    expect(extractAddons(zip)[0]!.files).toEqual(
+      new Map([
+        ["art.blp", undefined],
+        ["Foo.toc", toc],
+      ]),
+    )
+  })
+
+  test("do not disable an addon whose data descriptor entry is cut short before the kept tail", () => {
+    // Stored, the cut shows only against the central directory; deflated, it fails while streaming.
+    for (const [signature, deflated] of [
+      [0x08074b50, false],
+      [0x04034b50, true],
+    ] as const) {
+      const zip = zipWithDescriptors(
+        {
+          "Foo/art.blp": withSignature(signature),
+          "Foo/Foo.toc": text("## Interface: 11507\n"),
+          "Foo/pad.lua": crypto.getRandomValues(new Uint8Array(4000)),
+        },
+        { deflated },
+      )
+      const reader = new ZipReader({ ...ZIP_LIMITS, maxDirectoryBytes: 1024 })
+      expect(() => {
+        for (let i = 0; i < zip.length; i += 100) reader.push(zip.subarray(i, i + 100))
+        reader.end()
+      }).toThrow(
+        expect.objectContaining({
+          code: "network",
+          message: expect.stringContaining("Could not check Foo/art.blp"),
+        }),
+      )
+    }
+  })
+
+  test("refuse a zip whose data descriptor entries unpack past the limit, wherever they start", () => {
+    const zip = zipWithDescriptors(
+      {
+        "Foo/art.blp": new Uint8Array(3000),
+        "Foo/Foo.toc": text("## Interface: 11507\n"),
+        "Foo/pad.lua": crypto.getRandomValues(new Uint8Array(4000)),
+      },
+      { deflated: true },
+    )
+    const reader = new ZipReader({ ...ZIP_LIMITS, maxDirectoryBytes: 1024, maxUnpackedBytes: 2000 })
+    expect(() => {
+      for (let i = 0; i < zip.length; i += 100) reader.push(zip.subarray(i, i + 100))
+      reader.end()
+    }).toThrow(
       expect.objectContaining({
-        code: "network",
-        message: expect.stringContaining("Could not check Foo/art.blp"),
+        code: "zip",
+        message: expect.stringContaining("unpacks to more than the limit"),
+      }),
+    )
+  })
+
+  test("refuse a zip whose central directory declares more than the limit after the stream lost track", () => {
+    const zip = zipWithDescriptors(
+      {
+        "Foo/art.blp": withSignature(0x04034b50),
+        "Foo/Foo.toc": text("## Interface: 11507\n"),
+        "Foo/pad.lua": crypto.getRandomValues(new Uint8Array(4000)),
+      },
+      { deflated: true },
+    )
+    const reader = new ZipReader({ ...ZIP_LIMITS, maxDirectoryBytes: 1024, maxUnpackedBytes: 5000 })
+    expect(() => {
+      for (let i = 0; i < zip.length; i += 100) reader.push(zip.subarray(i, i + 100))
+      reader.end()
+    }).toThrow(
+      expect.objectContaining({
+        code: "zip",
+        message: expect.stringContaining("unpacks to more than the limit"),
       }),
     )
   })

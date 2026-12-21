@@ -517,8 +517,13 @@ CREATE TABLE audit (
   the client would refuse the zip or see different files, so it counts as
   not installing. The exception is an entry that puts its sizes in a data
   descriptor after its data: a stream finds its end by the next signature,
-  which a file can contain, so a problem reading such an entry is an
-  upstream failure instead.
+  which a file can contain. When the stream fails after such an entry, it
+  stops, and that entry and the ones after it are read from the kept last
+  16 MiB, at the offsets and sizes the central directory gives, as the client
+  reads them, with the same limits. An entry that starts before those bytes
+  cannot be read that way, so the problem is an upstream failure instead,
+  unless the central directory alone shows the client would refuse the zip
+  (an unsupported compression, or more than 1 GiB declared).
 - **WoWInterface catalogue**: a scheduled Workflow downloads and projects the
   catalogue fields listed in SPEC-SEARCH.md. Compare against the live D1
   catalogue and stage only changed rows and removed IDs. Apply the staged
